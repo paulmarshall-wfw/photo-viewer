@@ -93,6 +93,10 @@ Open the LAN URL printed at the end of the install (e.g. `http://192.168.1.42:30
 
 Same pattern via Container Station's "Application" → "Create from docker-compose.yml" flow. Use `LIBRARY_PATH=/share/Multimedia` (or wherever your photos live).
 
+## Moving the photo library
+
+Use **Settings → Photo Library → Relocate Library** before changing the folder or moving to a NAS. The app prepares a database backup and verifies the copied collection before confirming the new location, preserving comments, tags and album memberships. Keep the entire persistent data folder. Change `LIBRARY_PATH` on the Docker host and recreate the container; the app normally continues using `/library`. Do not clear/rebuild the index to relocate a collection. See `docs/library-relocation.md` in the source repository for the complete procedure and recovery notes.
+
 ## Upgrading
 
 When a new version is published, edit `.env` and bump `IMAGE_TAG` to the new version, then:

@@ -67,3 +67,9 @@ The package scripts pass the merged environment directly to Docker Compose. They
 ## Logs
 
 Package operation logs are written under the package-local `logs/` directory. Script stdout is reserved for the single AppLauncher report JSON envelope with `schemaVersion: "2.0.0"`.
+
+## Photo library location and relocation
+
+Settings → Photo Library shows the effective host folder, container folder and availability. Docker remains the supported runtime on macOS and Ubuntu. The app may select a folder inside its read-only `/library` mount; it cannot mount arbitrary host directories or connect to SMB itself. `PHOTO_LIBRARY_HOST_PATH` is display-only metadata supplied by Compose, while `LIBRARY_PATH` remains host-owned configuration.
+
+Use [the safe relocation procedure](library-relocation.md) before moving a library or changing `LIBRARY_PATH`. Keep `deploy/data`, including its database, relocation record and backups. Do not use Clear or Clear + Re-index to move a library.

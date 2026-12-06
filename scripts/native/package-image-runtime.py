@@ -3,11 +3,11 @@
 from pathlib import Path
 import hashlib, json, re, shutil, subprocess, tarfile
 
-name = 'sharp-0.35.4-vips-8.18.6-x64-v1'
+name = 'sharp-0.35.6-vips-8.18.8-x64-v1'
 out = Path('/out'); root = Path('/tmp') / name
 (root / 'lib').mkdir(parents=True)
 (root / 'sharp').mkdir()
-addon = Path('/work/node_modules/sharp/src/build/Release/sharp-linux-x64-0.35.4.node')
+addon = Path('/work/node_modules/sharp/src/build/Release/sharp-linux-x64-0.35.6.node')
 shutil.copy2(addon, root / 'sharp' / addon.name)
 listing = subprocess.check_output(['ldd', str(addon)], text=True)
 excluded = {'libc.so.6', 'libm.so.6', 'libpthread.so.0', 'libdl.so.2', 'librt.so.1', 'ld-linux-x86-64.so.2'}
@@ -20,7 +20,7 @@ for source in Path('/usr/share/doc').glob('*/copyright'):
     destination = root / 'licenses' / source.parent.name / 'copyright'
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, destination)
-for package, source in [('sharp', Path('/work/node_modules/sharp/LICENSE')), ('libvips', Path('/tmp/vips-8.18.6/LICENSE'))]:
+for package, source in [('sharp', Path('/work/node_modules/sharp/LICENSE')), ('libvips', Path('/tmp/vips-8.18.8/LICENSE'))]:
     destination = root / 'licenses' / package / source.name
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, destination)
@@ -28,9 +28,9 @@ for package, source in [('sharp', Path('/work/node_modules/sharp/LICENSE')), ('l
 shutil.copy2('/work/package-lock.json', root / 'builder-package-lock.json')
 files = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()}
 manifest = {
-    'version': 1, 'target': 'linux-x64-v1', 'sharp': '0.35.4', 'vips': '8.18.6',
+    'version': 1, 'target': 'linux-x64-v1', 'sharp': '0.35.6', 'vips': '8.18.8',
     'compilerFlags': '-O2 -march=x86-64 -mtune=generic', 'simdOptimizers': 'disabled',
-    'libvipsSourceSha256': hashlib.sha256(Path('/tmp/vips-8.18.6.tar.xz').read_bytes()).hexdigest(),
+    'libvipsSourceSha256': hashlib.sha256(Path('/tmp/vips-8.18.8.tar.xz').read_bytes()).hexdigest(),
     'nodeArchiveSha256': hashlib.sha256(Path('/tmp/node-v24.22.2-linux-x64.tar.xz').read_bytes()).hexdigest(),
     'files': files,
 }

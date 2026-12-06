@@ -6,12 +6,11 @@ cd "$base/current"
 [[ $(uname -m) == x86_64 ]] || { echo 'This native package targets Linux x86-64.' >&2; exit 1; }
 command -v make >/dev/null || { echo 'Run the reviewed admin-setup.sh first; native build prerequisites are missing.' >&2; exit 1; }
 command -v g++ >/dev/null || { echo 'Run the reviewed admin-setup.sh first; the C++ compiler is missing.' >&2; exit 1; }
+image_runtime="$base/runtime/sharp-0.35.6-vips-8.18.8-x64-v1"
+[[ -f "$image_runtime/manifest.json" ]] || { echo "Stage the matching CPU-baseline image bundle at $image_runtime first." >&2; exit 1; }
 npm ci --include=dev --no-audit --no-fund
-image_runtime="$base/runtime/sharp-0.35.4-vips-8.18.6-x64-v1"
-if [[ -f "$image_runtime/manifest.json" ]]; then
-  node scripts/native/install-image-runtime.mjs "$image_runtime"
-  export LD_LIBRARY_PATH="$image_runtime/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-fi
+node scripts/native/install-image-runtime.mjs "$image_runtime"
+export LD_LIBRARY_PATH="$image_runtime/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 npm run build
 node scripts/test-native.mjs
 node scripts/test-library-relocation.mjs

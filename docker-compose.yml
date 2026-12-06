@@ -3,14 +3,21 @@
 services:
   photo-viewer:
     build: .
-    image: photo-viewer:1.0.0
+    image: photo-viewer:1.0.5
     container_name: photo-viewer
     restart: unless-stopped
     ports:
       - "${PORT:-3000}:3000"
     environment:
       DATA_DIR: /app/server/data
+      SETUP_LIBRARY_PATH: /library
+      PHOTO_LIBRARY_HOST_PATH: ${LIBRARY_PATH:-./sample-library}
       SESSION_SECRET: ${SESSION_SECRET:-photo-viewer-dev-secret-change-me}
     volumes:
       - ./data:/app/server/data:rw
-      - ${LIBRARY_PATH:-./sample-library}:/library:ro
+      - type: bind
+        source: ${LIBRARY_PATH:-./sample-library}
+        target: /library
+        read_only: true
+        bind:
+          create_host_path: false
