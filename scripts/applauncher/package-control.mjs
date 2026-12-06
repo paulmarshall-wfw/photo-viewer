@@ -71,6 +71,8 @@ function loadLaunchEnv(config) {
     Object.assign(merged, parseEnvFile(filePath));
     loadedFiles.push(relative);
   }
+  // The selected numbered package owns its image. Other launch settings stay app-owned.
+  merged.IMAGE_TAG = config.appVersion;
   return { env: merged, loadedFiles };
 }
 

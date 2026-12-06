@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import { XMLParser, XMLBuilder } from 'fast-xml-parser';
+import { config } from '../config.js';
+import { readLocalMetadata, writeLocalMetadata } from './local-annotations.js';
 
 const XMP_TEMPLATE = `<?xml version="1.0" encoding="UTF-8"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
@@ -29,7 +31,12 @@ export function getXmpPath(photoAbsolutePath: string): string {
   return photoAbsolutePath + '.xmp';
 }
 
-export function readXmp(photoAbsolutePath: string): XmpMetadata {
+export function readXmp(photoAbsolutePath: string, photoId?: string): XmpMetadata {
+  const source = readSourceXmp(photoAbsolutePath);
+  return config.annotationStorage === 'local' && photoId ? { ...source, ...readLocalMetadata(photoId) } : source;
+}
+
+function readSourceXmp(photoAbsolutePath: string): XmpMetadata {
   const xmpPath = getXmpPath(photoAbsolutePath);
   const empty: XmpMetadata = {
     title: null, caption: null, dateTaken: null,
@@ -88,7 +95,13 @@ export function writeXmpField(
   field: 'title' | 'caption' | 'dateTaken',
   value: string,
   editedBy: string,
+  photoId?: string,
 ): void {
+  if (config.annotationStorage === 'local') {
+    if (!photoId) throw new Error('A photo identifier is required to save local metadata.');
+    writeLocalMetadata(photoId, field, value, editedBy);
+    return;
+  }
   const xmpPath = getXmpPath(photoAbsolutePath);
   const now = new Date().toISOString();
 

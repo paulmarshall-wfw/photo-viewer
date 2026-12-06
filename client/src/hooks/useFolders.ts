@@ -22,7 +22,8 @@ export function useFolderContents(
   if (page > 1) params.set('page', String(page));
 
   const qs = params.toString();
-  const url = `/folders/${folderPath}${qs ? `?${qs}` : ''}`;
+  const encodedPath = folderPath.split('/').map(encodeURIComponent).join('/');
+  const url = `/folders/${encodedPath}${qs ? `?${qs}` : ''}`;
 
   return useQuery<FolderContentsResponse>({
     queryKey: ['folder-contents', folderPath, sort, order, page],

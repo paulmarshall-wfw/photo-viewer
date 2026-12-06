@@ -71,7 +71,7 @@ export async function photoRoutes(app: FastifyInstance) {
       return reply.code(404).send({ error: 'Photo not found' });
     }
     const photosPath = getPhotosPath();
-    const story = photosPath ? readStory(path.join(photosPath, photo.filePath)) : [];
+    const story = photosPath ? readStory(path.join(photosPath, photo.filePath), photo.id) : [];
     return { photo, story };
   });
 

@@ -1,4 +1,5 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Search } from 'lucide-react';
 import type { Photo } from '@photo-viewer/shared';
@@ -15,13 +16,23 @@ interface SearchPageProps {
 }
 
 export function SearchPage({ initialQuery, onBack, onHome, onSearch, onPhotoSelect }: SearchPageProps) {
-  const [query, setQuery] = useState(initialQuery);
+  const [locationParams, setLocationParams] = useSearchParams();
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const query = initialQuery;
   const [draftQuery, setDraftQuery] = useState(initialQuery);
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
-  const [needsTitle, setNeedsTitle] = useState(false);
-  const [needsCaption, setNeedsCaption] = useState(false);
-  const [needsStory, setNeedsStory] = useState(false);
+  useEffect(() => { setDraftQuery(initialQuery); }, [initialQuery]);
+  const dateFrom = locationParams.get('dateFrom') ?? '';
+  const dateTo = locationParams.get('dateTo') ?? '';
+  const needsTitle = locationParams.get('needsTitle') === 'true';
+  const needsCaption = locationParams.get('needsCaption') === 'true';
+  const needsStory = locationParams.get('needsStory') === 'true';
+
+  function setFilter(name: string, value: string | boolean) {
+    const next = new URLSearchParams(locationParams);
+    if (value) next.set(name, String(value));
+    else next.delete(name);
+    setLocationParams(next, { replace: true });
+  }
 
   const params = new URLSearchParams();
   if (query) params.set('q', query);
@@ -49,7 +60,6 @@ export function SearchPage({ initialQuery, onBack, onHome, onSearch, onPhotoSele
     event.preventDefault();
     const nextQuery = draftQuery.trim();
     if (!nextQuery) return;
-    setQuery(nextQuery);
     onSearch(nextQuery);
   };
 
@@ -82,16 +92,16 @@ export function SearchPage({ initialQuery, onBack, onHome, onSearch, onPhotoSele
         <FilterPanel
           dateFrom={dateFrom} dateTo={dateTo}
           needsTitle={needsTitle} needsCaption={needsCaption} needsStory={needsStory}
-          onDateFromChange={setDateFrom} onDateToChange={setDateTo}
-          onNeedsTitleChange={setNeedsTitle} onNeedsCaptionChange={setNeedsCaption}
-          onNeedsStoryChange={setNeedsStory}
+          onDateFromChange={value => setFilter('dateFrom', value)} onDateToChange={value => setFilter('dateTo', value)}
+          onNeedsTitleChange={value => setFilter('needsTitle', value)} onNeedsCaptionChange={value => setFilter('needsCaption', value)}
+          onNeedsStoryChange={value => setFilter('needsStory', value)}
         />
       </div>
 
-      <div style={{ flex: 1, overflow: 'auto', padding: 24 }}>
+      <div ref={scrollContainerRef} style={{ flex: 1, overflow: 'auto', padding: 24 }}>
         {searchQuery.isLoading && <p style={{ color: 'var(--text-muted)' }}>Searching...</p>}
         {searchQuery.data && (
-          <ThumbnailGrid photos={searchQuery.data.results} onPhotoClick={handlePhotoClick} />
+          <ThumbnailGrid photos={searchQuery.data.results} onPhotoClick={handlePhotoClick} scrollContainerRef={scrollContainerRef} />
         )}
       </div>
     </div>

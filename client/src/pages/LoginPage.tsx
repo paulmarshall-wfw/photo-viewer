@@ -1,82 +1,57 @@
 import { useState } from 'react';
-import { useParams } from 'react-router-dom';
-import { useAcceptInvite } from '../hooks/useAuth.js';
+import { useQueryClient } from '@tanstack/react-query';
+import { useLocation } from 'react-router-dom';
+import { api } from '../api/client.js';
 import { useTheme } from '../hooks/useTheme.js';
 import { ThemeToggle } from '../components/shared/ThemeToggle.js';
 
 export function LoginPage() {
-  const { token } = useParams<{ token: string }>();
-  const [displayName, setDisplayName] = useState('');
-  const acceptInvite = useAcceptInvite();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
   const { theme, toggleTheme } = useTheme();
+  const queryClient = useQueryClient();
+  const { pathname } = useLocation();
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!token) return;
-    acceptInvite.mutate({ token, displayName });
-  };
-
-  if (!token) {
-    return (
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
-      <div style={{ position: 'absolute', top: 16, right: 16 }}>
-        <ThemeToggle theme={theme} onToggle={toggleTheme} />
-      </div>
-        <div className="card" style={{ maxWidth: 440 }}>
-          <h1 style={{ fontSize: 24, marginBottom: 8, fontFamily: 'var(--font-display)', fontWeight: 700, letterSpacing: '-0.02em' }}>Invalid Invite</h1>
-          <p style={{ color: 'var(--text-secondary)' }}>This invite link is not valid. Please ask the admin for a new one.</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (acceptInvite.isSuccess) {
-    return (
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
-      <div style={{ position: 'absolute', top: 16, right: 16 }}>
-        <ThemeToggle theme={theme} onToggle={toggleTheme} />
-      </div>
-        <div className="card" style={{ maxWidth: 440, textAlign: 'center' }}>
-          <h1 style={{ fontSize: 24, marginBottom: 8, fontFamily: 'var(--font-display)', fontWeight: 700, letterSpacing: '-0.02em' }}>Welcome!</h1>
-          <p style={{ color: 'var(--text-secondary)', marginBottom: 16 }}>You're all set. Redirecting...</p>
-        </div>
-      </div>
-    );
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (pending) return;
+    setPending(true);
+    setError('');
+    try {
+      const result = await api.login({ email, password });
+      queryClient.removeQueries({ predicate: query => !['auth-me', 'setup-status'].includes(String(query.queryKey[0])) });
+      queryClient.setQueryData(['auth-me'], result);
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : 'Could not sign in.');
+    } finally {
+      setPassword('');
+      setPending(false);
+    }
   }
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
-      <div style={{ position: 'absolute', top: 16, right: 16 }}>
-        <ThemeToggle theme={theme} onToggle={toggleTheme} />
-      </div>
-      <div className="card" style={{ width: '100%', maxWidth: 440 }}>
-        <h1 style={{ marginBottom: 4, fontSize: 28, fontFamily: 'var(--font-display)', fontWeight: 700, letterSpacing: '-0.03em' }}>Login</h1>
-        <p style={{ color: 'var(--text-secondary)', marginBottom: 28 }}>You've been invited to view photos</p>
-
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div>
-            <label style={{ display: 'block', marginBottom: 6, fontWeight: 600, fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Your Name</label>
-            <input
-              className="input"
-              type="text"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              placeholder="How should we show your name?"
-              required
-            />
-          </div>
-
-          {acceptInvite.error && (
-            <p style={{ color: 'var(--danger)', fontSize: 14 }}>
-              {acceptInvite.error instanceof Error ? acceptInvite.error.message : 'Failed to accept invite'}
-            </p>
-          )}
-
-          <button className="btn btn-primary" type="submit" disabled={acceptInvite.isPending}>
-            {acceptInvite.isPending ? 'Joining...' : 'Join'}
+    <main className="auth-screen">
+      <div className="auth-theme"><ThemeToggle theme={theme} onToggle={toggleTheme} /></div>
+      <div className="card auth-card">
+        <h1>Sign in to Photo Viewer</h1>
+        {pathname.startsWith('/invite/') && <p className="auth-note">This invitation has expired. Ask your administrator for sign-in details.</p>}
+        <form className="account-form" onSubmit={handleSubmit}>
+          <label>Email address
+            <input className="input" type="email" name="username" autoComplete="username"
+              value={email} onChange={event => setEmail(event.target.value)} required />
+          </label>
+          <label>Password
+            <input className="input" type="password" name="password" autoComplete="current-password"
+              value={password} onChange={event => setPassword(event.target.value)} required />
+          </label>
+          {error && <p className="account-error" role="alert">{error}</p>}
+          <button className="btn btn-primary" type="submit" disabled={pending}>
+            {pending ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
       </div>
-    </div>
+    </main>
   );
 }

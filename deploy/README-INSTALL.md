@@ -52,7 +52,7 @@ Open a terminal in that folder and run:
 | macOS / Linux / NAS | `bash scripts/install.sh`            |
 | Windows             | `powershell -File scripts/install.ps1` |
 
-The installer asks three questions:
+The installer asks for these details:
 
 - **Photo library path** — the absolute path to your photo folder on this machine.
   - macOS:    `/Users/yourname/Pictures/Family`
@@ -61,7 +61,7 @@ The installer asks three questions:
   - Synology: `/volume1/photo`
   - QNAP:     `/share/Multimedia`
 - **Port** — defaults to `3000`. Pick something else if `3000` is taken.
-- **Admin email + display name** — used for the first admin user.
+- **Admin email, display name and password** — used for the first admin account. The terminal hides the password while you type.
 
 It then:
 
@@ -74,7 +74,7 @@ It then:
 
 ## 4. Open it from any device
 
-Open the LAN URL printed at the end of the install (e.g. `http://192.168.1.42:3000/`) on any phone, tablet, or computer on the same Wi-Fi. Log in with the admin email. From the in-app **Settings → Users** screen, generate invite links and share them with the rest of the family.
+Open the LAN URL printed at the end of the install (e.g. `http://192.168.1.42:3000/`) on any phone, tablet, or computer on the same Wi-Fi. Sign in with the admin email and password. Use **Settings → Users** to add accounts and set their sign-in details.
 
 ## NAS notes
 

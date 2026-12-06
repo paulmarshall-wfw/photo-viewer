@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import { Activity, Home, Images, Settings } from 'lucide-react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Activity, BookOpen, Home, Images, Settings } from 'lucide-react';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { ThemeToggle } from '../shared/ThemeToggle.js';
 import { useTheme } from '../../hooks/useTheme.js';
 import { useCurrentUser } from '../../hooks/useAuth.js';
@@ -67,6 +67,9 @@ export function AppChrome({
         <button className={navButtonClass(location.pathname.startsWith('/albums'))} onClick={() => navigate('/albums')} title="Albums">
           <Images size={15} /> Albums
         </button>
+        <NavLink to="/readme" end className={({ isActive }) => navButtonClass(isActive)}>
+          <BookOpen size={15} aria-hidden="true" /> User Guide
+        </NavLink>
         <NotificationBell onNavigateToPhoto={onNavigateToPhoto} />
       </nav>
 

@@ -8,12 +8,18 @@ import { getDb, getSqlite } from '../db/connection.js';
 import { folders, photos } from '../db/schema.js';
 import { readBasicExif } from '../metadata/exif-reader.js';
 import { readXmp } from '../metadata/xmp.js';
+import { readLocalMetadata } from '../metadata/local-annotations.js';
+import { readStory } from '../metadata/story.js';
+import { config } from '../config.js';
+import { assertLibraryReady } from '../library-readiness.js';
 import { getPhotosPath } from '../admin/service.js';
+import { isRelocationLocked } from '../admin/library-relocation.js';
 import { restoreAlbumMembershipByPath, type AlbumMembershipSnapshot } from '../albums/membership-snapshot.js';
-import { generateThumbnailFromPsd, generatePreviewFromPsd } from '../images/preview-generator.js';
-import { hasCachedThumbnail, hasCachedPreview, getThumbnailPath, getPreviewPath } from '../images/cache.js';
+import { isImageCached, requestImage } from '../images/scheduler.js';
+import { getThumbnailPath, getPreviewPath } from '../images/cache.js';
 
 export interface IndexProgress {
+  includeSubfolders?: boolean;
   phase: 'scanning' | 'indexing' | 'previews' | 'complete' | 'error';
   scannedFolders: number;
   scannedFiles: number;
@@ -49,12 +55,14 @@ export function isIndexing(): boolean {
 }
 
 export function validateIndexTarget(folderRelativePath?: string): string | undefined {
+  if (isRelocationLocked()) throw new Error('Complete or cancel library relocation in Settings before indexing.');
   const photosPath = getPhotosPath();
   if (!photosPath || !fs.existsSync(photosPath)) {
     throw new Error('Photos path not configured or does not exist');
   }
 
   const rootPath = path.resolve(photosPath);
+  assertLibraryReady(rootPath);
   const scanRoot = folderRelativePath
     ? path.resolve(rootPath, folderRelativePath)
     : rootPath;
@@ -79,7 +87,7 @@ export async function runIndex(folderRelativePath?: string, options: RunIndexOpt
   }
 
   indexing = true;
-  progress = { phase: 'scanning', scannedFolders: 0, scannedFiles: 0, indexedFiles: 0, totalFiles: 0, previewsTotal: 0, previewsDone: 0 };
+  progress = { includeSubfolders: options.includeSubfolders === true, phase: 'scanning', scannedFolders: 0, scannedFiles: 0, indexedFiles: 0, totalFiles: 0, previewsTotal: 0, previewsDone: 0 };
 
   try {
     // Determine scan root: specific folder or entire collection
@@ -142,23 +150,28 @@ export async function runIndex(folderRelativePath?: string, options: RunIndexOpt
     // Index photos
     for (const fileEntry of entries.files) {
       const existing = db.select().from(photos).where(eq(photos.filePath, fileEntry.relativePath)).get();
+      const photoId = existing?.id || nanoid();
+      const absolutePath = path.join(photosPath, fileEntry.relativePath);
 
       // Skip if file hasn't changed
-      if (existing && existing.fileModifiedAt === fileEntry.mtime) {
+      if (existing && existing.fileModifiedAt === fileEntry.mtime && existing.fileSize === fileEntry.size) {
+        if (config.annotationStorage === 'local') {
+          const overrides = readLocalMetadata(photoId);
+          const restored = Object.fromEntries(['title', 'caption', 'dateTaken'].filter(key => Object.hasOwn(overrides, key)).map(key => [key, overrides[key as keyof typeof overrides]]));
+          db.update(photos).set({ ...restored, hasStory: readStory(absolutePath, photoId).length > 0 }).where(eq(photos.id, photoId)).run();
+        }
         progress.indexedFiles++;
         continue;
       }
 
       // Read EXIF data
-      const absolutePath = path.join(photosPath, fileEntry.relativePath);
       const exif = await readBasicExif(absolutePath);
 
       // Check for story sidecar
-      const storyPath = absolutePath + '.story.md';
-      const hasStory = fs.existsSync(storyPath);
+      const hasStory = readStory(absolutePath, photoId).length > 0;
 
       // Read XMP sidecar metadata (title/caption/date overrides)
-      const xmp = readXmp(absolutePath);
+      const xmp = readXmp(absolutePath, photoId);
       const xmpTitle = xmp.title;
       const xmpCaption = xmp.caption;
       const xmpDateTaken = xmp.dateTaken;
@@ -172,23 +185,31 @@ export async function runIndex(folderRelativePath?: string, options: RunIndexOpt
         format: fileEntry.format,
         width: exif.width,
         height: exif.height,
-        title: xmpTitle || exif.title,
-        caption: xmpCaption || exif.caption,
-        dateTaken: xmpDateTaken || exif.dateTaken,
+        title: xmpTitle ?? exif.title,
+        caption: xmpCaption ?? exif.caption,
+        dateTaken: xmpDateTaken ?? exif.dateTaken,
         hasStory,
         indexedAt: now,
       };
 
       if (existing) {
-        db.update(photos).set(photoData).where(eq(photos.id, existing.id)).run();
+        // Invalidate both variants even when a replaced file has an older timestamp.
+        fs.rmSync(getThumbnailPath(existing.id), { force: true });
+        fs.rmSync(getPreviewPath(existing.id), { force: true });
+        db.update(photos).set({
+          ...photoData, hasThumbnail: false, thumbnailPath: null, hasPreview: false, previewPath: null,
+        }).where(eq(photos.id, existing.id)).run();
       } else {
-        db.insert(photos).values({ id: nanoid(), ...photoData }).run();
+        db.insert(photos).values({ id: photoId, ...photoData }).run();
       }
 
       progress.indexedFiles++;
     }
 
     // Clean up deleted files within the same scope that was scanned.
+    // A disappeared NAS must never be interpreted as intentional photo deletion.
+    assertLibraryReady(photosPath);
+    getSqlite().transaction(() => {
     if (!normalizedFolderRelativePath && includeSubtree) {
       cleanupDeleted(entries.files.map(f => f.relativePath), entries.folders.map(f => f.relativePath));
     } else if (normalizedFolderRelativePath && includeSubtree) {
@@ -201,6 +222,7 @@ export async function runIndex(folderRelativePath?: string, options: RunIndexOpt
       // For single-folder index, only clean up files in that folder
       cleanupDeletedInFolder(normalizedFolderRelativePath ?? '', entries.files.map(f => f.relativePath));
     }
+    })();
 
     if (options.restoreAlbumMembershipSnapshot) {
       restoreAlbumMembershipByPath(options.restoreAlbumMembershipSnapshot);
@@ -212,12 +234,12 @@ export async function runIndex(folderRelativePath?: string, options: RunIndexOpt
 
     // Generate previews for PSD/PSB files that don't have one yet
     const indexedFileSet = new Set(entries.files.map(f => f.relativePath));
-    const psdPhotos = db.select({ id: photos.id, filePath: photos.filePath, filename: photos.filename })
+    const psdPhotos = db.select()
       .from(photos)
       .where(eq(photos.format, 'psd'))
       .all()
       .filter(p => indexedFileSet.has(p.filePath))
-      .filter(p => !hasCachedPreview(p.id) || !hasCachedThumbnail(p.id));
+      .filter(p => !isImageCached(p, 'preview') || !isImageCached(p, 'thumbnail'));
 
     if (psdPhotos.length > 0) {
       progress.phase = 'previews';
@@ -225,24 +247,11 @@ export async function runIndex(folderRelativePath?: string, options: RunIndexOpt
       progress.previewsDone = 0;
 
       for (const photo of psdPhotos) {
-        const absolutePath = path.join(photosPath, photo.filePath);
         try {
-          if (!hasCachedThumbnail(photo.id)) {
-            await generateThumbnailFromPsd(absolutePath, photo.id);
-            db.update(photos)
-              .set({ hasThumbnail: true, thumbnailPath: getThumbnailPath(photo.id) })
-              .where(eq(photos.id, photo.id))
-              .run();
-          }
-          if (!hasCachedPreview(photo.id)) {
-            await generatePreviewFromPsd(absolutePath, photo.id);
-            db.update(photos)
-              .set({ hasPreview: true, previewPath: getPreviewPath(photo.id) })
-              .where(eq(photos.id, photo.id))
-              .run();
-          }
+          await requestImage(photo, 'thumbnail', { interactive: false });
+          await requestImage(photo, 'preview', { interactive: false });
         } catch {
-          // Non-fatal — preview will fall back to on-demand generation
+          // Non-fatal. An image request can retry after indexing.
         }
         progress.previewsDone++;
       }
@@ -270,7 +279,7 @@ async function scanSingleFolder(rootPath: string, folderPath: string): Promise<S
   const result: ScanResult = { folders: [], files: [] };
   const relativeFolderPath = path.relative(rootPath, folderPath);
 
-  const entries = fs.readdirSync(folderPath, { withFileTypes: true });
+  const entries = await fs.promises.readdir(folderPath, { withFileTypes: true });
 
   for (const entry of entries) {
     if (entry.name.startsWith('.')) continue;
@@ -281,7 +290,7 @@ async function scanSingleFolder(rootPath: string, folderPath: string): Promise<S
       const ext = path.extname(entry.name).toLowerCase();
       const format = SUPPORTED_EXTENSIONS[ext];
       if (format) {
-        const stat = fs.statSync(absolutePath);
+        const stat = await fs.promises.stat(absolutePath);
         const relativePath = path.relative(rootPath, absolutePath);
         result.files.push({
           relativePath,
@@ -300,10 +309,9 @@ async function scanSingleFolder(rootPath: string, folderPath: string): Promise<S
   return result;
 }
 
-async function scanDirectory(rootPath: string, currentPath: string): Promise<ScanResult> {
-  const result: ScanResult = { folders: [], files: [] };
+async function scanDirectory(rootPath: string, currentPath: string, result: ScanResult = { folders: [], files: [] }): Promise<ScanResult> {
 
-  const entries = fs.readdirSync(currentPath, { withFileTypes: true });
+  const entries = await fs.promises.readdir(currentPath, { withFileTypes: true });
 
   for (const entry of entries) {
     if (entry.name.startsWith('.')) continue; // Skip hidden files/folders
@@ -320,14 +328,12 @@ async function scanDirectory(rootPath: string, currentPath: string): Promise<Sca
       });
       progress.scannedFolders++;
 
-      const subResult = await scanDirectory(rootPath, absolutePath);
-      result.folders.push(...subResult.folders);
-      result.files.push(...subResult.files);
+      await scanDirectory(rootPath, absolutePath, result);
     } else if (entry.isFile()) {
       const ext = path.extname(entry.name).toLowerCase();
       const format = SUPPORTED_EXTENSIONS[ext];
       if (format) {
-        const stat = fs.statSync(absolutePath);
+        const stat = await fs.promises.stat(absolutePath);
         const folderRelative = path.relative(rootPath, currentPath);
         result.files.push({
           relativePath,

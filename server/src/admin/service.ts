@@ -28,17 +28,15 @@ export function getPhotosPath(): string | null {
 }
 
 /**
- * Set the photos path. If the path is changing from a previously-set value,
- * also wipe everything keyed to the old library so the gallery returns to a
- * "blank until re-indexed" state. Initial setup (previous == null) is a no-op
- * for the wipe — the tables are already empty.
+ * Initial setup only. Established libraries must use verified relocation;
+ * changing storage is never permission to delete annotations or memberships.
  */
 export function setPhotosPath(photosPath: string): void {
   const previous = getPhotosPath();
-  setConfig('photos_path', photosPath);
   if (previous && previous !== photosPath) {
-    clearLibraryDerivedState();
+    throw new Error('Use the safe library relocation workflow to change an existing library.');
   }
+  setConfig('photos_path', photosPath);
 }
 
 /**

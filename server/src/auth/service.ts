@@ -1,126 +1,173 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
+import { SESSION_MAX_AGE_DAYS, type CreateUserRequest, type ManagedUser, type UpdateUserRequest, type User } from '@photo-viewer/shared';
 import { getDb } from '../db/connection.js';
 import { users } from '../db/schema.js';
+import { isSetupComplete, setConfig, setPhotosPath } from '../admin/service.js';
+import { AccountError, hashPassword, isPassword, verifyPassword } from './password.js';
 
-export function createAdminUser(email: string, displayName: string): { user: typeof users.$inferSelect; sessionToken: string } {
-  const db = getDb();
-  const id = nanoid();
-  const sessionToken = nanoid(32);
-  const now = new Date().toISOString();
+type Account = typeof users.$inferSelect;
+type AccountTransaction = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0];
 
-  db.insert(users).values({
-    id,
-    email,
-    displayName,
-    role: 'admin',
-    sessionToken,
-    inviteAcceptedAt: now,
-    createdAt: now,
-  }).run();
-
-  const user = db.select().from(users).where(eq(users.id, id)).get()!;
-  return { user, sessionToken };
+export function normalizeEmail(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const email = value.trim().toLowerCase();
+  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
 }
 
-export function createInvite(email: string): { token: string; userId: string } {
-  const db = getDb();
-  const id = nanoid();
-  const inviteToken = nanoid(32);
-  const now = new Date().toISOString();
-
-  db.insert(users).values({
-    id,
-    email,
-    role: 'user',
-    inviteToken,
-    createdAt: now,
-  }).run();
-
-  return { token: inviteToken, userId: id };
+function accountEmail(value: unknown): string {
+  const email = normalizeEmail(value);
+  if (!email) throw new AccountError(400, 'Enter a valid email address.');
+  return email;
 }
 
-export function regenerateInvite(userId: string): string | null {
-  const db = getDb();
-  const user = db.select().from(users).where(eq(users.id, userId)).get();
-  if (!user || user.inviteAcceptedAt) return null;
-
-  const newToken = nanoid(32);
-  db.update(users).set({ inviteToken: newToken }).where(eq(users.id, userId)).run();
-  return newToken;
+function accountName(value: unknown): string {
+  const name = typeof value === 'string' ? value.trim() : '';
+  if (!name || name.length > 120) throw new AccountError(400, 'Enter a display name of up to 120 characters.');
+  return name;
 }
 
-export function acceptInvite(token: string, displayName: string): { user: typeof users.$inferSelect; sessionToken: string } | null {
-  const db = getDb();
-  const user = db.select().from(users).where(eq(users.inviteToken, token)).get();
-  if (!user || user.revokedAt) return null;
-
-  const sessionToken = nanoid(32);
-  const now = new Date().toISOString();
-
-  db.update(users).set({
-    displayName,
-    sessionToken,
-    inviteToken: null,
-    inviteAcceptedAt: now,
-  }).where(eq(users.id, user.id)).run();
-
-  const updated = db.select().from(users).where(eq(users.id, user.id)).get()!;
-  return { user: updated, sessionToken };
+function emailMatches(email: string) {
+  return sql`lower(trim(${users.email})) = ${email}`;
 }
 
-export function validateSession(sessionToken: string): typeof users.$inferSelect | null {
-  const db = getDb();
-  const user = db.select().from(users).where(eq(users.sessionToken, sessionToken)).get();
-  if (!user || user.revokedAt) return null;
+function checkEmailAvailable(tx: AccountTransaction, email: string, existingId?: string) {
+  const matching = tx.select({ id: users.id }).from(users).where(emailMatches(email)).all();
+  if (matching.some(account => account.id !== existingId)) {
+    throw new AccountError(409, 'That email address is already in use.');
+  }
+}
+
+export function publicUser({ id, email, displayName, role, revokedAt, createdAt }: Account): User {
+  return { id, email, displayName, role, revokedAt, createdAt };
+}
+
+function managedUser(user: Account): ManagedUser {
+  return { ...publicUser(user), hasPassword: user.passwordHash !== null };
+}
+
+export const sessionMaxAge = SESSION_MAX_AGE_DAYS * 24 * 60 * 60;
+
+function sessionValues() {
+  return {
+    sessionToken: nanoid(32),
+    sessionExpiresAt: new Date(Date.now() + sessionMaxAge * 1_000).toISOString(),
+  };
+}
+
+const clearSession = { sessionToken: null, sessionExpiresAt: null };
+
+function insertAccount(tx: AccountTransaction, email: string, displayName: string, passwordHash: string, role: Account['role']) {
+  checkEmailAvailable(tx, email);
+  return tx.insert(users).values({
+    id: nanoid(), email, displayName, role, passwordHash, createdAt: new Date().toISOString(),
+  }).returning().get();
+}
+
+export async function initializeAdmin(data: CreateUserRequest, photosPath: string, signIn = false) {
+  const email = accountEmail(data.email);
+  const displayName = accountName(data.displayName);
+  const passwordHash = await hashPassword(data.password);
+  return getDb().transaction(tx => {
+    if (isSetupComplete() || tx.select({ id: users.id }).from(users).limit(1).get()) {
+      throw new AccountError(409, 'Setup already completed.');
+    }
+    const user = insertAccount(tx, email, displayName, passwordHash, 'admin');
+    setPhotosPath(photosPath);
+    setConfig('setup_complete', 'true');
+    const session = signIn ? sessionValues() : null;
+    if (session) tx.update(users).set(session).where(eq(users.id, user.id)).run();
+    return { user: publicUser(user), sessionToken: session?.sessionToken };
+  }, { behavior: 'immediate' });
+}
+
+export function validateSession(sessionToken: string): Account | null {
+  if (!/^[\w-]{32}$/.test(sessionToken)) return null;
+  const user = getDb().select().from(users).where(eq(users.sessionToken, sessionToken)).get();
+  if (!user?.passwordHash || user.revokedAt || !user.sessionExpiresAt || user.sessionExpiresAt <= new Date().toISOString()) return null;
   return user;
 }
 
-export function revokeUser(userId: string): boolean {
-  const db = getDb();
-  const now = new Date().toISOString();
-  const result = db.update(users)
-    .set({ revokedAt: now, sessionToken: null })
-    .where(eq(users.id, userId))
-    .run();
-  return result.changes > 0;
+function requireAdmin(sessionToken: string) {
+  if (validateSession(sessionToken)?.role !== 'admin') throw new AccountError(403, 'Admin access required.');
 }
 
-export function getAllUsers() {
-  const db = getDb();
-  return db.select({
-    id: users.id,
-    email: users.email,
-    displayName: users.displayName,
-    role: users.role,
-    inviteAcceptedAt: users.inviteAcceptedAt,
-    revokedAt: users.revokedAt,
-    createdAt: users.createdAt,
-    hasInviteToken: users.inviteToken,
-  }).from(users).all().map(u => ({
-    ...u,
-    hasPendingInvite: !!u.hasInviteToken && !u.inviteAcceptedAt,
-    hasInviteToken: undefined,
-  }));
+export async function createUser(data: CreateUserRequest, adminSession: string): Promise<ManagedUser> {
+  const email = accountEmail(data.email);
+  const displayName = accountName(data.displayName);
+  const passwordHash = await hashPassword(data.password);
+  return getDb().transaction(tx => {
+    requireAdmin(adminSession);
+    return managedUser(insertAccount(tx, email, displayName, passwordHash, 'user'));
+  }, { behavior: 'immediate' });
 }
 
-export function loginByEmail(email: string): { user: typeof users.$inferSelect; sessionToken: string } | null {
-  const db = getDb();
-  const user = db.select().from(users).where(eq(users.email, email.trim().toLowerCase())).get();
-  if (!user || user.revokedAt || !user.inviteAcceptedAt) return null;
+export async function updateUser(userId: string, data: UpdateUserRequest, adminSession?: string) {
+  const email = data.email === undefined ? undefined : accountEmail(data.email);
+  const displayName = data.displayName === undefined ? undefined : accountName(data.displayName);
+  const passwordHash = data.password === undefined ? undefined : await hashPassword(data.password);
+  if (!email && !displayName && !passwordHash) throw new AccountError(400, 'Enter an account change.');
 
-  const sessionToken = nanoid(32);
-  db.update(users).set({ sessionToken }).where(eq(users.id, user.id)).run();
-
-  const updated = db.select().from(users).where(eq(users.id, user.id)).get()!;
-  return { user: updated, sessionToken };
+  return getDb().transaction(tx => {
+    if (adminSession !== undefined) requireAdmin(adminSession);
+    const user = tx.select().from(users).where(eq(users.id, userId)).get();
+    if (!user) throw new AccountError(404, 'User not found.');
+    if (adminSession === undefined && (user.role !== 'admin' || user.revokedAt)) {
+      throw new AccountError(403, 'Select an active administrator.');
+    }
+    const changedEmail = email !== undefined && email !== user.email;
+    if (changedEmail && email) checkEmailAvailable(tx, email, userId);
+    const credentialsChanged = changedEmail || passwordHash !== undefined;
+    const updated = tx.update(users).set({
+      email: changedEmail ? email : user.email,
+      displayName,
+      passwordHash,
+      ...(credentialsChanged ? clearSession : {}),
+    }).where(eq(users.id, userId)).returning().get();
+    return { user: managedUser(updated), credentialsChanged };
+  }, { behavior: 'immediate' });
 }
 
-export function logoutUser(sessionToken: string): boolean {
+export function getActiveAdministrators(): User[] {
+  return getDb().select().from(users)
+    .where(and(eq(users.role, 'admin'), isNull(users.revokedAt))).all().map(publicUser);
+}
+
+export function revokeUser(userId: string, adminSession: string): void {
+  getDb().transaction(tx => {
+    const admin = validateSession(adminSession);
+    if (admin?.role !== 'admin') throw new AccountError(403, 'Admin access required.');
+    if (admin.id === userId) throw new AccountError(400, 'You cannot revoke your own access.');
+    const result = tx.update(users)
+      .set({ revokedAt: new Date().toISOString(), ...clearSession })
+      .where(and(eq(users.id, userId), isNull(users.revokedAt))).run();
+    if (!result.changes && !tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).get()) {
+      throw new AccountError(404, 'User not found.');
+    }
+  }, { behavior: 'immediate' });
+}
+
+export function getAllUsers(): ManagedUser[] {
+  return getDb().select().from(users).orderBy(users.createdAt, users.id).all().map(managedUser);
+}
+
+export async function loginWithPassword(email: string, password: unknown) {
+  if (!isPassword(password)) return null;
+
   const db = getDb();
-  const result = db.update(users)
-    .set({ sessionToken: null })
-    .where(eq(users.sessionToken, sessionToken))
-    .run();
-  return result.changes > 0;
+  const matches = db.select().from(users).where(emailMatches(email)).limit(2).all();
+  const user = matches.length === 1 && !matches[0].revokedAt ? matches[0] : null;
+  const verified = await verifyPassword(password, user?.passwordHash ?? null);
+  if (!verified || !user?.passwordHash) return null;
+
+  const session = sessionValues();
+  // Credential replacement or revocation can happen while scrypt is running.
+  const updated = db.update(users).set(session)
+    .where(and(eq(users.id, user.id), eq(users.email, user.email), eq(users.passwordHash, user.passwordHash), isNull(users.revokedAt)))
+    .returning().get();
+  return updated ? { user: publicUser(updated), sessionToken: session.sessionToken } : null;
+}
+
+export function logoutUser(sessionToken: string): void {
+  getDb().update(users).set(clearSession).where(eq(users.sessionToken, sessionToken)).run();
 }

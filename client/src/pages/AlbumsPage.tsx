@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Images, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import type { AlbumSummary, AlbumVisibility, Photo } from '@photo-viewer/shared';
 import { useAlbum, useAlbums, useCreateAlbum, useDeleteAlbum, useRemoveAlbumPhoto, useUpdateAlbum } from '../hooks/useAlbums.js';
+import { usePhotoNavigation } from '../hooks/usePhotoNavigation.js';
 import { useCurrentUser } from '../hooks/useAuth.js';
 import { useTheme } from '../hooks/useTheme.js';
 import { AppChrome } from '../components/layout/AppChrome.js';
@@ -190,8 +191,7 @@ export function AlbumsPage() {
   const [createVisibility, setCreateVisibility] = useState<AlbumVisibility>('private');
   const [name, setName] = useState('');
   const [visibility, setVisibility] = useState<AlbumVisibility>('private');
-  const [viewerState, setViewerState] = useState<{ photo: Photo; allPhotos: Photo[] } | null>(null);
-  const [showInfo, setShowInfo] = useState(true);
+  const viewer = usePhotoNavigation(album.data?.photos);
 
   const selectedSummary = albums.data?.find((item) => item.id === albumId);
 
@@ -204,11 +204,6 @@ export function AlbumsPage() {
       setVisibility('private');
     }
   }, [album.data, albumId]);
-
-  useEffect(() => {
-    setViewerState(null);
-    setShowInfo(true);
-  }, [albumId]);
 
   const handleCreate = (event: React.FormEvent) => {
     event.preventDefault();
@@ -235,47 +230,25 @@ export function AlbumsPage() {
   };
 
   const handlePhotoOpen = (photo: Photo) => {
-    if (!album.data) return;
-    setViewerState({ photo, allPhotos: album.data.photos });
-    setShowInfo(true);
-  };
-
-  const handlePhotoChange = (photo: Photo) => {
-    setViewerState((prev) => prev ? { ...prev, photo } : null);
-  };
-
-  const handleViewerPhotoUpdate = (photoId: string, updates: Partial<Photo>) => {
-    setViewerState((prev) => {
-      if (!prev) return null;
-      const updatePhoto = (item: Photo) => item.id === photoId ? { ...item, ...updates } : item;
-      return {
-        photo: updatePhoto(prev.photo),
-        allPhotos: prev.allPhotos.map(updatePhoto),
-      };
-    });
+    if (album.data) viewer.openPhoto(photo, album.data.photos);
   };
 
   const handleRemovePhoto = (photo: Photo) => {
-    if (!albumId) return;
-    removeAlbumPhoto.mutate(photo.id, {
-      onSuccess: () => {
-        if (viewerState?.photo.id === photo.id) setViewerState(null);
-      },
-    });
+    if (albumId) removeAlbumPhoto.mutate(photo.id);
   };
 
-  if (viewerState && user.data) {
+  if (viewer.photo && album.data && user.data) {
     return (
       <ViewerPage
-        photo={viewerState.photo}
-        allPhotos={viewerState.allPhotos}
+        photo={viewer.photo}
+        allPhotos={viewer.allPhotos}
         theme={theme}
         currentUser={user.data}
-        onBack={() => setViewerState(null)}
-        onPhotoChange={handlePhotoChange}
-        onPhotoUpdate={handleViewerPhotoUpdate}
-        onToggleInfo={() => setShowInfo((visible) => !visible)}
-        showInfo={showInfo}
+        onBack={viewer.closePhoto}
+        onPhotoChange={viewer.changePhoto}
+        onPhotoUpdate={viewer.updatePhoto}
+        onToggleInfo={() => viewer.setShowInfo(visible => !visible)}
+        showInfo={viewer.showInfo}
         onHome={() => navigate('/albums')}
       />
     );

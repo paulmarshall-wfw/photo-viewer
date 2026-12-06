@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { config } from '../config.js';
+import { annotationBase, atomicWrite } from './local-annotations.js';
 
 export interface StoryEntry {
   author: string;
@@ -7,12 +9,20 @@ export interface StoryEntry {
   index: number;
 }
 
-export function getStoryPath(photoAbsolutePath: string): string {
+export function getStoryPath(photoAbsolutePath: string, photoId?: string, forWrite = false): string {
+  if (config.annotationStorage === 'local') {
+    if (!photoId) throw new Error('A photo identifier is required to read or save local stories.');
+    const local = `${annotationBase(photoId)}.story.md`;
+    if (forWrite && !fs.existsSync(local) && fs.existsSync(photoAbsolutePath + '.story.md')) {
+      atomicWrite(local, fs.readFileSync(photoAbsolutePath + '.story.md', 'utf8'));
+    }
+    if (forWrite || fs.existsSync(local)) return local;
+  }
   return photoAbsolutePath + '.story.md';
 }
 
-export function readStory(photoAbsolutePath: string): StoryEntry[] {
-  const storyPath = getStoryPath(photoAbsolutePath);
+export function readStory(photoAbsolutePath: string, photoId?: string): StoryEntry[] {
+  const storyPath = getStoryPath(photoAbsolutePath, photoId);
   if (!fs.existsSync(storyPath)) return [];
 
   const text = fs.readFileSync(storyPath, 'utf-8');
@@ -69,8 +79,9 @@ export function appendStory(
   photoFilename: string,
   author: string,
   content: string,
+  photoId?: string,
 ): void {
-  const storyPath = getStoryPath(photoAbsolutePath);
+  const storyPath = getStoryPath(photoAbsolutePath, photoId, true);
   const date = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 
   let existing = '';
@@ -81,36 +92,38 @@ export function appendStory(
   }
 
   const entry = `\n\n## ${author} — ${date}\n\n${content.trim()}\n`;
-  fs.writeFileSync(storyPath, existing.trimEnd() + entry, 'utf-8');
+  atomicWrite(storyPath, existing.trimEnd() + entry);
 }
 
 export function editStory(
   photoAbsolutePath: string,
   entryIndex: number,
   newContent: string,
+  photoId?: string,
 ): boolean {
-  const entries = readStory(photoAbsolutePath);
+  const entries = readStory(photoAbsolutePath, photoId);
   if (entryIndex < 0 || entryIndex >= entries.length) return false;
 
   entries[entryIndex].content = newContent.trim();
-  rewriteStoryFile(photoAbsolutePath, entries);
+  rewriteStoryFile(photoAbsolutePath, entries, photoId);
   return true;
 }
 
 export function deleteStory(
   photoAbsolutePath: string,
   entryIndex: number,
+  photoId?: string,
 ): boolean {
-  const entries = readStory(photoAbsolutePath);
+  const entries = readStory(photoAbsolutePath, photoId);
   if (entryIndex < 0 || entryIndex >= entries.length) return false;
 
   entries.splice(entryIndex, 1);
-  rewriteStoryFile(photoAbsolutePath, entries);
+  rewriteStoryFile(photoAbsolutePath, entries, photoId);
   return true;
 }
 
-function rewriteStoryFile(photoAbsolutePath: string, entries: StoryEntry[]): void {
-  const storyPath = getStoryPath(photoAbsolutePath);
+function rewriteStoryFile(photoAbsolutePath: string, entries: StoryEntry[], photoId?: string): void {
+  const storyPath = getStoryPath(photoAbsolutePath, photoId, true);
 
   // Read frontmatter if exists
   let frontmatter = '';
@@ -129,7 +142,7 @@ function rewriteStoryFile(photoAbsolutePath: string, entries: StoryEntry[]): voi
     frontmatter = `---\nphoto: ${filename}\n---`;
   }
 
-  if (entries.length === 0) {
+  if (entries.length === 0 && config.annotationStorage !== 'local') {
     fs.unlinkSync(storyPath);
     return;
   }
@@ -140,5 +153,6 @@ function rewriteStoryFile(photoAbsolutePath: string, entries: StoryEntry[]): voi
     content += `\n## ${heading}\n\n${entry.content}\n`;
   }
 
-  fs.writeFileSync(storyPath, content, 'utf-8');
+  // An empty local story intentionally overrides source stories after the last entry is deleted.
+  atomicWrite(storyPath, content);
 }

@@ -1,0 +1,27 @@
+# Isolated build tool only: exports a native CPU-baseline bundle, not an app container.
+FROM ubuntu:24.04 AS builder
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential meson ninja-build pkg-config python3 ca-certificates curl xz-utils \
+    libglib2.0-dev libexpat1-dev libjpeg-dev libpng-dev libtiff-dev libwebp-dev \
+    libexif-dev liblcms2-dev zlib1g-dev libopenjp2-7-dev libraw-dev
+COPY node-v24.22.2-linux-x64.tar.xz node-runtime.sha256 /tmp/
+RUN cd /tmp && sha256sum -c node-runtime.sha256 && mkdir /opt/node \
+    && tar -xJf node-v24.22.2-linux-x64.tar.xz --strip-components=1 -C /opt/node
+ENV PATH=/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ENV CFLAGS="-O2 -march=x86-64 -mtune=generic" CXXFLAGS="-O2 -march=x86-64 -mtune=generic"
+COPY vips-8.18.6.tar.xz /tmp/
+RUN cd /tmp && tar -xJf vips-8.18.6.tar.xz \
+    && meson setup /tmp/vips-build /tmp/vips-8.18.6 --prefix=/opt/pv-image --libdir=lib --buildtype=release \
+       -Dauto_features=disabled -Dintrospection=disabled -Dmodules=disabled -Dexamples=false \
+       -Dhighway=disabled -Dorc=disabled -Djpeg=enabled -Dpng=enabled -Dtiff=enabled \
+       -Dwebp=enabled -Dexif=enabled -Dlcms=enabled -Dopenjpeg=enabled -Draw=enabled -Dzlib=enabled \
+    && meson compile -C /tmp/vips-build -j 4 && meson install -C /tmp/vips-build
+ENV PKG_CONFIG_PATH=/opt/pv-image/lib/pkgconfig LD_LIBRARY_PATH=/opt/pv-image/lib
+WORKDIR /work
+RUN npm init -y && npm install --ignore-scripts --no-audit --no-fund --save-exact sharp@0.35.4 node-addon-api@8.5.0 node-gyp@12.4.0 \
+    && npm explore sharp -- npm run build
+COPY package-image-runtime.py /tmp/package-image-runtime.py
+RUN python3 /tmp/package-image-runtime.py
+FROM scratch AS artifact
+COPY --from=builder /out/ /

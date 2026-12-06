@@ -26,29 +26,10 @@ export function useSetup() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: api.setup,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['setup-status'] });
-      queryClient.invalidateQueries({ queryKey: ['auth-me'] });
-    },
-  });
-}
-
-export function useAcceptInvite() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: api.acceptInvite,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['auth-me'] });
-    },
-  });
-}
-
-export function useLogin() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: api.login,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['auth-me'] });
+    gcTime: 0,
+    onSuccess: data => {
+      queryClient.setQueryData(['auth-me'], data);
+      return queryClient.invalidateQueries({ queryKey: ['setup-status'] });
     },
   });
 }

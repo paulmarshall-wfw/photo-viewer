@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from '@photo-viewer/shared';
 import { useSetup, useSetupStatus } from '../hooks/useAuth.js';
 import { FolderPicker } from '../components/shared/FolderPicker.js';
 import { useTheme } from '../hooks/useTheme.js';
@@ -7,6 +8,8 @@ import { ThemeToggle } from '../components/shared/ThemeToggle.js';
 export function SetupPage() {
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
   const [photosPath, setPhotosPath] = useState('');
   const setup = useSetup();
   const status = useSetupStatus();
@@ -18,55 +21,54 @@ export function SetupPage() {
   const presetLibraryPath = status.data?.setupLibraryPath ?? null;
   const pickerHidden = !!presetLibraryPath;
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setup.mutate({
-      email,
-      displayName,
-      // Omit photosPath when the server has a preset; server will fill it in.
-      ...(pickerHidden ? {} : { photosPath }),
-    });
-  };
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (setup.isPending) return;
+    setError('');
+    try {
+      await setup.mutateAsync({
+        email,
+        displayName,
+        password,
+        ...(pickerHidden ? {} : { photosPath }),
+      });
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : 'Setup failed.');
+    } finally {
+      setup.reset();
+      setPassword('');
+    }
+  }
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
-      <div style={{ position: 'absolute', top: 16, right: 16 }}>
+    <div className="auth-screen">
+      <div className="auth-theme">
         <ThemeToggle theme={theme} onToggle={toggleTheme} />
       </div>
-      <div className="card" style={{ width: '100%', maxWidth: 440 }}>
-        <h1 style={{ marginBottom: 4, fontSize: 28, fontFamily: 'var(--font-display)', fontWeight: 700, letterSpacing: '-0.03em' }}>Setup</h1>
-        <p style={{ color: 'var(--text-secondary)', marginBottom: 28 }}>Set up your photo collection</p>
+      <div className="card auth-card">
+        <h1>Set up Photo Viewer</h1>
 
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div>
-            <label style={{ display: 'block', marginBottom: 6, fontWeight: 600, fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Your Name</label>
-            <input
-              className="input"
-              type="text"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              placeholder="e.g. Paul"
-              required
-            />
-          </div>
-
-          <div>
-            <label style={{ display: 'block', marginBottom: 6, fontWeight: 600, fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Email Address</label>
-            <input
-              className="input"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
-              required
-            />
-          </div>
+        <form onSubmit={handleSubmit} className="account-form">
+          <label>Display name
+            <input className="input" type="text" name="name" autoComplete="name"
+              value={displayName} onChange={event => setDisplayName(event.target.value)} maxLength={120} required />
+          </label>
+          <label>Email address
+            <input className="input" type="email" name="username" autoComplete="username"
+              value={email} onChange={event => setEmail(event.target.value)} maxLength={254} required />
+          </label>
+          <label>Password
+            <input className="input" type="password" name="password" autoComplete="new-password"
+              value={password} onChange={event => setPassword(event.target.value)}
+              minLength={PASSWORD_MIN_LENGTH} maxLength={PASSWORD_MAX_LENGTH * 2} aria-describedby="setup-password-help" required />
+            <span id="setup-password-help" className="auth-note">Use {PASSWORD_MIN_LENGTH}–{PASSWORD_MAX_LENGTH} characters.</span>
+          </label>
 
           {pickerHidden ? (
             <div>
               <label style={{ display: 'block', marginBottom: 6, fontWeight: 600, fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Photo Library</label>
               <p style={{ color: 'var(--text-secondary)', fontSize: 13, margin: 0 }}>
-                Your photo folder was chosen when this app was launched and is mounted automatically. No further action needed.
+                The photo library is configured by the server administrator. No further folder selection is needed.
               </p>
             </div>
           ) : (
@@ -79,11 +81,7 @@ export function SetupPage() {
             </div>
           )}
 
-          {setup.error && (
-            <p style={{ color: 'var(--danger)', fontSize: 14 }}>
-              {setup.error instanceof Error ? setup.error.message : 'Setup failed'}
-            </p>
-          )}
+          {error && <p className="account-error" role="alert">{error}</p>}
 
           <button className="btn btn-primary" type="submit" disabled={setup.isPending}>
             {setup.isPending ? 'Setting up...' : 'Start Using Photo Viewer'}

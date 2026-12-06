@@ -9,6 +9,7 @@ import { authPlugin } from './auth/plugin.js';
 import { authRoutes } from './auth/routes.js';
 import { adminRoutes } from './admin/routes.js';
 import { photoRoutes } from './photos/routes.js';
+import { thumbnailRoutes } from './images/thumbnail-routes.js';
 import { imageRoutes } from './images/routes.js';
 import { metadataRoutes } from './metadata/routes.js';
 import { activityRoutes } from './activity/routes.js';
@@ -20,6 +21,9 @@ import { followsRoutes } from './follows/routes.js';
 import { notificationsRoutes } from './notifications/routes.js';
 import { onThisDayRoutes } from './on-this-day/routes.js';
 import { albumRoutes } from './albums/routes.js';
+import { isRelocationLocked } from './admin/library-relocation.js';
+import { assertLibraryReady } from './library-readiness.js';
+import { getPhotosPath } from './admin/service.js';
 
 export async function buildApp() {
   const app = Fastify({
@@ -36,11 +40,23 @@ export async function buildApp() {
   // Auth middleware
   await app.register(authPlugin);
 
+  app.addHook('preHandler', async (request, reply) => {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && request.url.startsWith('/api/') &&
+        !request.url.startsWith('/api/auth/') && !request.url.startsWith('/api/admin/library/') && isRelocationLocked()) {
+      return reply.code(409).send({ error: 'Library relocation is in progress. Complete or cancel it in Settings before editing or indexing.' });
+    }
+    if (config.libraryExpectedId && !['GET', 'HEAD', 'OPTIONS'].includes(request.method) && request.url.startsWith('/api/photos/')) {
+      try { assertLibraryReady(getPhotosPath() || config.setupLibraryPath); }
+      catch { return reply.code(503).send({ error: 'The expected photo library is unavailable. Reconnect it before editing photo metadata or stories.' }); }
+    }
+  });
+
   // API routes
   await app.register(authRoutes);
   await app.register(adminRoutes);
   await app.register(photoRoutes);
   await app.register(imageRoutes);
+  await app.register(thumbnailRoutes);
   await app.register(metadataRoutes);
   await app.register(activityRoutes);
   await app.register(searchRoutes);
@@ -57,8 +73,17 @@ export async function buildApp() {
     return { status: 'ok', timestamp: new Date().toISOString() };
   });
 
+  app.get('/api/ready', async (_request, reply) => {
+    try {
+      assertLibraryReady(getPhotosPath() || config.setupLibraryPath);
+      return { status: 'ready', libraryReady: true };
+    } catch {
+      return reply.code(503).send({ status: 'not_ready', libraryReady: false, error: 'The expected photo library is unavailable.' });
+    }
+  });
+
   // Serve client in production
-  const clientDist = path.resolve(config.dataDir, '../../client/dist');
+  const clientDist = config.clientDist;
   if (fs.existsSync(clientDist)) {
     await app.register(fastifyStatic, {
       root: clientDist,

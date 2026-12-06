@@ -1,4 +1,5 @@
-import { useState, useCallback, useRef } from 'react';
+import { useCallback, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import type { Photo, SortField, SortOrder } from '@photo-viewer/shared';
 import { useFolderContents } from '../hooks/useFolders.js';
 import { AppChrome } from '../components/layout/AppChrome.js';
@@ -6,6 +7,7 @@ import { Breadcrumbs } from '../components/layout/Breadcrumbs.js';
 import { FolderCard } from '../components/photos/FolderCard.js';
 import { ThumbnailGrid } from '../components/photos/ThumbnailGrid.js';
 import { SearchBar } from '../components/search/SearchBar.js';
+import { ThumbnailGeneration } from '../components/shared/ThumbnailGeneration.js';
 import { OnThisDayBanner } from '../components/shared/OnThisDayBanner.js';
 
 interface BrowsePageProps {
@@ -14,17 +16,19 @@ interface BrowsePageProps {
   onPhotoSelect: (photo: Photo, allPhotos: Photo[]) => void;
   onSearch: (query: string) => void;
   onHome: () => void;
-  onShowActivity?: () => void;
 }
 
-export function BrowsePage({ folderPath, onNavigate, onPhotoSelect, onSearch, onHome, onShowActivity }: BrowsePageProps) {
-  const [sort, setSort] = useState<SortField>('filename');
-  const [order, setOrder] = useState<SortOrder>('asc');
+export function BrowsePage({ folderPath, onNavigate, onPhotoSelect, onSearch, onHome }: BrowsePageProps) {
+  const [params, setParams] = useSearchParams();
+  const sortParam = params.get('sort');
+  const sort: SortField = sortParam === 'date' || sortParam === 'timeline' || sortParam === 'annotation' ? sortParam : 'filename';
+  const order: SortOrder = params.get('order') === 'desc' ? 'desc' : 'asc';
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   const { data, isLoading, error, refetch } = useFolderContents(folderPath, sort, order);
-  const visibleSubfolders = data?.subfolders.filter((folder) => folder.photoCount > 0) ?? [];
+  const refreshThumbnails = useCallback(() => { void refetch(); }, [refetch]);
+  const visibleSubfolders = data?.subfolders.filter(folder => folder.photoCount > 0 || folder.hasNestedPhotos) ?? [];
 
   const handlePhotoClick = useCallback((photo: Photo) => {
     if (data?.photos) {
@@ -37,7 +41,6 @@ export function BrowsePage({ folderPath, onNavigate, onPhotoSelect, onSearch, on
       <AppChrome
         homeTitle={folderPath ? 'Go to parent folder' : 'Home'}
         onHome={onHome}
-        onActivity={onShowActivity}
         onNavigateToPhoto={async (photoId) => {
           try {
             const res = await fetch(`/api/photos/${photoId}`, { credentials: 'include' });
@@ -64,8 +67,10 @@ export function BrowsePage({ folderPath, onNavigate, onPhotoSelect, onSearch, on
             value={`${sort}-${order}`}
             onChange={(e) => {
               const [s, o] = e.target.value.split('-') as [SortField, SortOrder];
-              setSort(s);
-              setOrder(o);
+              const next = new URLSearchParams(params);
+              next.set('sort', s);
+              next.set('order', o);
+              setParams(next, { replace: true });
             }}
           >
             <option value="filename-asc">Name A-Z</option>
@@ -126,9 +131,10 @@ export function BrowsePage({ folderPath, onNavigate, onPhotoSelect, onSearch, on
             )}
             <section style={{ minWidth: 0 }}>
               {data.photos.length > 0 && (
-                <h2 style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 16, textTransform: 'uppercase', letterSpacing: '0.06em', fontFamily: 'var(--font-display)' }}>
-                  Photos ({data.totalPhotos})
-                </h2>
+                <div className="folder-photo-heading">
+                  <h2>Photos ({data.totalPhotos})</h2>
+                  <ThumbnailGeneration key={folderPath} folder={folderPath} onImagesReady={refreshThumbnails} />
+                </div>
               )}
               <ThumbnailGrid
                 photos={data.photos}

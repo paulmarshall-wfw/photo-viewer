@@ -3,7 +3,7 @@ import type { Folder } from '@photo-viewer/shared';
 import { AlbumPickerButton } from '../albums/AlbumPickerButton.js';
 
 interface FolderCardProps {
-  folder: Folder;
+  folder: Folder & { hasNestedPhotos?: boolean };
   onClick: () => void;
 }
 
@@ -64,7 +64,9 @@ export function FolderCard({ folder, onClick }: FolderCardProps) {
           {folder.name}
         </div>
         <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
-          {folder.photoCount} photo{folder.photoCount !== 1 ? 's' : ''}
+          {folder.photoCount === 0 && folder.hasNestedPhotos
+            ? 'Photos in subfolders'
+            : `${folder.photoCount} photo${folder.photoCount === 1 ? '' : 's'}`}
         </div>
       </div>
       </button>

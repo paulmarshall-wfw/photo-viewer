@@ -34,8 +34,12 @@ export function runMigrations() {
     if (applied.has(file)) continue;
 
     const sql = fs.readFileSync(path.join(dir, file), 'utf-8');
-    sqlite.exec(sql);
-    sqlite.prepare('INSERT INTO _migrations (name) VALUES (?)').run(file);
-    console.log(`Applied migration: ${file}`);
+    const appliedNow = sqlite.transaction(() => {
+      if (sqlite.prepare('SELECT 1 FROM _migrations WHERE name = ?').get(file)) return false;
+      sqlite.exec(sql);
+      sqlite.prepare('INSERT INTO _migrations (name) VALUES (?)').run(file);
+      return true;
+    }).immediate();
+    if (appliedNow) console.log(`Applied migration: ${file}`);
   }
 }

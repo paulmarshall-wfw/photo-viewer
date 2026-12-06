@@ -2,13 +2,17 @@ import type {
   SetupStatusResponse,
   AuthMeResponse,
   SetupRequest,
-  AcceptInviteRequest,
-  InviteUserRequest,
-  InviteUserResponse,
+  LoginRequest,
+  CreateUserRequest,
+  UpdateUserRequest,
+  ManagedUser,
   AdminConfigResponse,
+  LibraryVerificationResponse,
   UpdateConfigRequest,
   IndexRequest,
   IndexResponse,
+  ThumbnailJobAction,
+  ThumbnailJobStatus,
   AlbumsResponse,
   AlbumDetailResponse,
   CreateAlbumRequest,
@@ -56,25 +60,22 @@ export const api = {
   // Auth
   getMe: () => request<AuthMeResponse>('/auth/me'),
 
-  login: (email: string) =>
-    request<AuthMeResponse>('/auth/login', { method: 'POST', body: JSON.stringify({ email }) }),
-
-  acceptInvite: (data: AcceptInviteRequest) =>
-    request<AuthMeResponse>('/auth/accept-invite', { method: 'POST', body: JSON.stringify(data) }),
+  login: (data: LoginRequest) =>
+    request<AuthMeResponse>('/auth/login', { method: 'POST', body: JSON.stringify(data) }),
 
   logout: () => request<{ success: boolean }>('/auth/logout', { method: 'POST', body: '{}' }),
 
   // Admin
-  getUsers: () => request<{ users: any[] }>('/admin/users'),
+  getUsers: () => request<{ users: ManagedUser[] }>('/admin/users'),
 
-  inviteUser: (data: InviteUserRequest) =>
-    request<InviteUserResponse>('/admin/users/invite', { method: 'POST', body: JSON.stringify(data) }),
+  createUser: (data: CreateUserRequest) =>
+    request<{ user: ManagedUser }>('/admin/users', { method: 'POST', body: JSON.stringify(data) }),
+
+  updateUser: (id: string, data: UpdateUserRequest) =>
+    request<{ user: ManagedUser; signInRequired: boolean }>(`/admin/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }),
 
   revokeUser: (id: string) =>
-    request<{ success: boolean }>(`/admin/users/${id}`, { method: 'DELETE' }),
-
-  reinviteUser: (id: string) =>
-    request<InviteUserResponse>(`/admin/users/${id}/reinvite`, { method: 'POST' }),
+    request<{ success: boolean }>(`/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   browseDirectories: (dirPath?: string) =>
     request<{ currentPath: string; parentPath: string | null; directories: { name: string; path: string }[]; volumes: { name: string; path: string }[] }>(
@@ -82,6 +83,14 @@ export const api = {
     ),
 
   getConfig: () => request<AdminConfigResponse>('/admin/config'),
+
+  prepareLibraryRelocation: () => request<AdminConfigResponse>('/admin/library/prepare', { method: 'POST', body: '{}' }),
+
+  verifyLibraryRelocation: (photosPath: string) => request<LibraryVerificationResponse>('/admin/library/verify', { method: 'POST', body: JSON.stringify({ photosPath }) }),
+
+  completeLibraryRelocation: (photosPath: string) => request<LibraryVerificationResponse>('/admin/library/complete', { method: 'POST', body: JSON.stringify({ photosPath }) }),
+
+  cancelLibraryRelocation: () => request<LibraryVerificationResponse>('/admin/library/cancel', { method: 'POST', body: '{}' }),
 
   updateConfig: (data: UpdateConfigRequest) =>
     request<{ success: boolean; photosPath: string }>('/admin/config', { method: 'PUT', body: JSON.stringify(data) }),
@@ -94,6 +103,18 @@ export const api = {
 
   triggerIndex: (data: IndexRequest) =>
     request<IndexResponse>('/index', { method: 'POST', body: JSON.stringify(data) }),
+
+  getIndexProgress: () => request<IndexResponse['progress']>('/index/progress'),
+
+  getThumbnailJob: (folder: string | null) => request<{ job: ThumbnailJobStatus | null }>(
+    folder === null ? '/thumbnail-jobs' : `/thumbnail-jobs?folder=${encodeURIComponent(folder)}`,
+  ),
+
+  changeThumbnailJob: (folder: string | null, action: ThumbnailJobAction) =>
+    request<{ job: ThumbnailJobStatus | null }>('/thumbnail-jobs', {
+      method: 'POST',
+      body: JSON.stringify({ action, folder: folder ?? undefined }),
+    }),
 
   // Albums
   getAlbums: () => request<AlbumsResponse>('/albums'),

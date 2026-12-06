@@ -11,8 +11,8 @@ export const users = sqliteTable('users', {
   displayName: text('display_name'),
   role: text('role', { enum: ['admin', 'user'] }).notNull().default('user'),
   sessionToken: text('session_token').unique(),
-  inviteToken: text('invite_token').unique(),
-  inviteAcceptedAt: text('invite_accepted_at'),
+  sessionExpiresAt: text('session_expires_at'),
+  passwordHash: text('password_hash'),
   revokedAt: text('revoked_at'),
   createdAt: text('created_at').notNull(),
 });

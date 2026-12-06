@@ -26,6 +26,7 @@ export interface SetupRequest {
   photosPath?: string;
   displayName: string;
   email: string;
+  password: string;
 }
 
 export interface SetupStatusResponse {
@@ -36,9 +37,9 @@ export interface SetupStatusResponse {
 }
 
 // Auth
-export interface AcceptInviteRequest {
-  token: string;
-  displayName: string;
+export interface LoginRequest {
+  email: string;
+  password: string;
 }
 
 export interface AuthMeResponse {
@@ -46,17 +47,35 @@ export interface AuthMeResponse {
 }
 
 // Admin
-export interface InviteUserRequest {
+export interface CreateUserRequest {
   email: string;
+  displayName: string;
+  password: string;
 }
 
-export interface InviteUserResponse {
-  inviteUrl: string;
-  token: string;
+export interface UpdateUserRequest {
+  email?: string;
+  displayName?: string;
+  password?: string;
 }
 
 export interface AdminConfigResponse {
+  photosPath: string | null;
+  hostPath: string | null;
+  mountPath: string | null;
+  runtime: 'native' | 'container';
+  annotationStorage: 'local' | 'sidecar';
+  available: boolean;
+  busy: boolean;
+  relocation: { id: string; preparedAt: string; photoCount: number; fileCount: number; backup: string } | null;
+}
+
+export interface LibraryVerificationResponse {
+  success: boolean;
   photosPath: string;
+  photoCount: number;
+  fileCount: number;
+  backup: string;
 }
 
 export interface UpdateConfigRequest {
@@ -66,7 +85,7 @@ export interface UpdateConfigRequest {
 // Folders & Photos
 export interface FolderContentsResponse {
   folder: Folder | null;
-  subfolders: Folder[];
+  subfolders: (Folder & { hasNestedPhotos: boolean })[];
   photos: Photo[];
   totalPhotos: number;
   page: number;
@@ -90,6 +109,7 @@ export interface IndexRequest {
 export interface IndexResponse {
   status: 'started' | 'already_running';
   progress: {
+    includeSubfolders?: boolean;
     phase: 'scanning' | 'indexing' | 'previews' | 'complete' | 'error';
     scannedFolders: number;
     scannedFiles: number;
@@ -252,3 +272,15 @@ export interface AlbumPhotoMembershipRequest {
 export interface ItemAlbumMembershipResponse {
   albums: AlbumMembership[];
 }
+
+export interface ThumbnailJobStatus {
+  state: 'running' | 'waiting' | 'paused' | 'complete' | 'error';
+  total: number;
+  checked: number;
+  generated: number;
+  cached: number;
+  failed: number;
+  message?: string;
+}
+
+export type ThumbnailJobAction = 'start' | 'pause' | 'resume' | 'retry';

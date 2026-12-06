@@ -1,5 +1,5 @@
 import fp from 'fastify-plugin';
-import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { SESSION_COOKIE_NAME } from '@photo-viewer/shared';
 import { validateSession } from './service.js';
 import type { users } from '../db/schema.js';
@@ -10,46 +10,22 @@ declare module 'fastify' {
   }
 }
 
+const publicRoutes = new Set([
+  'GET /api/health', 'HEAD /api/health', 'GET /api/ready', 'HEAD /api/ready',
+  'GET /api/setup/status', 'POST /api/setup', 'POST /api/auth/login', 'GET /api/browse-directories',
+]);
+
 export const authPlugin = fp(async function authPlugin(app: FastifyInstance) {
   app.decorateRequest('user', undefined);
+  app.addHook('onRequest', async (request, reply) => {
+    const pathname = request.url.split('?', 1)[0];
+    if (!pathname.startsWith('/api/')) return;
 
-  app.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
-    // Public routes: don't require auth, but still try to attach user if cookie present
-    const publicPaths = ['/api/health', '/api/setup/status', '/api/setup', '/api/auth/accept-invite', '/api/auth/login', '/api/browse-directories'];
-    const isPublic = publicPaths.some(p => request.url.startsWith(p));
-    if (isPublic) {
-      // Try to attach user from cookie even on public routes (for optional auth)
-      const cookieHeader = request.headers.cookie || '';
-      const cookies = Object.fromEntries(
-        cookieHeader.split(';').map(c => c.trim().split('=')).filter(p => p.length === 2).map(([k, v]) => [k, v])
-      );
-      const token = cookies[SESSION_COOKIE_NAME];
-      if (token) {
-        const user = validateSession(token);
-        if (user) request.user = user;
-      }
-      return;
-    }
+    const token = request.cookies[SESSION_COOKIE_NAME];
+    const user = token ? validateSession(token) : null;
+    if (user) request.user = user;
 
-    // Skip auth for non-API routes (client assets)
-    if (!request.url.startsWith('/api/')) return;
-
-    const cookieHeader = request.headers.cookie || '';
-    const cookies = Object.fromEntries(
-      cookieHeader.split(';').map(c => c.trim().split('=')).filter(p => p.length === 2).map(([k, v]) => [k, v])
-    );
-    const token = cookies[SESSION_COOKIE_NAME];
-    if (!token) {
-      reply.code(401).send({ error: 'Not authenticated' });
-      return;
-    }
-
-    const user = validateSession(token);
-    if (!user) {
-      reply.code(401).send({ error: 'Session expired or revoked' });
-      return;
-    }
-
-    request.user = user;
+    if (publicRoutes.has(`${request.method} ${pathname}`) || pathname === '/api/auth/logout') return;
+    if (!user) return reply.code(401).send({ error: 'Not authenticated' });
   });
 });

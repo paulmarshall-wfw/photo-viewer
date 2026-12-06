@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { eq, getTableColumns, sql } from 'drizzle-orm';
 import type { SortField, SortOrder } from '@photo-viewer/shared';
 import { getDb, getSqlite } from '../db/connection.js';
 import { folders, photos } from '../db/schema.js';
@@ -10,13 +10,18 @@ export function getFolderByPath(folderPath: string) {
 
 export function getSubfolders(parentPath: string | null) {
   const db = getDb();
+  const children = db.select({
+    ...getTableColumns(folders),
+    // The binary range covers exactly the folder path plus a slash and uses the photo folder index.
+    hasNestedPhotos: sql<boolean>`EXISTS (
+      SELECT 1 FROM ${photos} WHERE ${photos.folderPath} >= ${folders.path} || '/'
+        AND ${photos.folderPath} < ${folders.path} || '0'
+    )`.mapWith(Boolean),
+  }).from(folders);
   if (parentPath === null || parentPath === '') {
-    return db.select().from(folders)
-      .where(sql`${folders.parentPath} IS NULL OR ${folders.parentPath} = ''`)
-      .all()
-      .filter(f => f.path !== '');
+    return children.where(sql`(${folders.parentPath} IS NULL OR ${folders.parentPath} = '') AND ${folders.path} <> ''`).all();
   }
-  return db.select().from(folders).where(eq(folders.parentPath, parentPath)).all();
+  return children.where(eq(folders.parentPath, parentPath)).all();
 }
 
 function rowToPhoto(r: any) {

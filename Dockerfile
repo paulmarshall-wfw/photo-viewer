@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 # ---------- builder ----------
-FROM node:20-alpine AS builder
+FROM node:24.19.0-alpine AS builder
 
 # Native module build deps (better-sqlite3, sharp prebuilds usually exist but
 # keep the toolchain available so a fallback compile works on either arch).
@@ -18,7 +18,7 @@ COPY client/package.json client/
 RUN npm ci
 
 # Sources
-COPY tsconfig.base.json ./
+COPY README.md tsconfig.base.json ./
 COPY packages/shared ./packages/shared
 COPY server ./server
 COPY client ./client
@@ -34,7 +34,7 @@ RUN mkdir -p server/dist/db/migrations \
 RUN npm prune --omit=dev
 
 # ---------- runtime ----------
-FROM node:20-alpine AS runtime
+FROM node:24.19.0-alpine AS runtime
 
 # imagemagick: PSD/PSB previews. tini: PID 1 signal handling.
 RUN apk add --no-cache imagemagick tini vips

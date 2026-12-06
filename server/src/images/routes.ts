@@ -5,9 +5,7 @@ import { eq } from 'drizzle-orm';
 import { getDb } from '../db/connection.js';
 import { photos } from '../db/schema.js';
 import { getPhotosPath } from '../admin/service.js';
-import { hasCachedThumbnail, hasCachedPreview, getThumbnailPath, getPreviewPath } from './cache.js';
-import { generateThumbnail, generatePreview, generateThumbnailFromBuffer, generatePreviewFromBuffer, generateThumbnailFromPsd, generatePreviewFromPsd } from './preview-generator.js';
-import { extractEmbeddedPreview } from './raw-processor.js';
+import { imagePath, ImageUnavailable, isImageCached, requestImage } from './scheduler.js';
 import type { FastifyReply } from 'fastify';
 
 function setCacheHeaders(reply: FastifyReply, filePath: string) {
@@ -20,135 +18,33 @@ function setCacheHeaders(reply: FastifyReply, filePath: string) {
   }
 }
 
-// Simple concurrency limiter
-let activeJobs = 0;
-const MAX_CONCURRENT = 4;
-const queue: (() => void)[] = [];
-
-async function withConcurrencyLimit<T>(fn: () => Promise<T>): Promise<T> {
-  while (activeJobs >= MAX_CONCURRENT) {
-    await new Promise<void>(resolve => queue.push(resolve));
-  }
-  activeJobs++;
-  try {
-    return await fn();
-  } finally {
-    activeJobs--;
-    const next = queue.shift();
-    if (next) next();
-  }
-}
-
 export async function imageRoutes(app: FastifyInstance) {
-  // Serve thumbnail
-  app.get<{ Params: { id: string } }>('/api/photos/:id/thumbnail', async (request, reply) => {
-    const db = getDb();
-    const photo = db.select().from(photos).where(eq(photos.id, request.params.id)).get();
-    if (!photo) return reply.code(404).send({ error: 'Photo not found' });
-
-    const photosPath = getPhotosPath();
-    if (!photosPath) return reply.code(500).send({ error: 'Photos path not configured' });
-
-    // Check cache
-    if (hasCachedThumbnail(photo.id)) {
-      const thumbPath = getThumbnailPath(photo.id);
-      setCacheHeaders(reply, thumbPath);
-      return reply.type('image/jpeg').send(fs.createReadStream(thumbPath));
-    }
-
-    // Generate
-    try {
-      await withConcurrencyLimit(async () => {
-        const absolutePath = path.join(photosPath, photo.filePath);
-
-        if (photo.format === 'psd') {
-          await generateThumbnailFromPsd(absolutePath, photo.id);
-        } else if (photo.format === 'raw') {
-          const isDng = photo.filename.toLowerCase().endsWith('.dng');
-          if (isDng) {
-            // Sharp's findBestSource handles DNG subIFDs better than embedded extraction
-            await generateThumbnail(absolutePath, photo.id);
-          } else {
-            const embedded = await extractEmbeddedPreview(absolutePath);
-            if (embedded) {
-              await generateThumbnailFromBuffer(embedded, photo.id);
-            } else {
-              await generateThumbnail(absolutePath, photo.id);
-            }
+  for (const kind of ['thumbnail', 'preview'] as const) {
+    app.get<{ Params: { id: string } }>(`/api/photos/:id/${kind}`, async (request, reply) => {
+      const photo = getDb().select().from(photos).where(eq(photos.id, request.params.id)).get();
+      if (!photo) return reply.code(404).send({ error: 'Photo not found' });
+      if (!isImageCached(photo, kind)) {
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        reply.raw.once('close', abort);
+        try {
+          await requestImage(photo, kind, { interactive: true, signal: controller.signal });
+        } catch (error) {
+          if (controller.signal.aborted) return reply;
+          if (error instanceof ImageUnavailable) {
+            return reply.header('Retry-After', '3').code(503).send({ error: error.message });
           }
-        } else {
-          await generateThumbnail(absolutePath, photo.id);
+          request.log.error(error, `Failed to generate ${kind}`);
+          return reply.code(500).send({ error: `Failed to generate ${kind}` });
+        } finally {
+          reply.raw.off('close', abort);
         }
-
-        // Update DB cache status
-        db.update(photos)
-          .set({ hasThumbnail: true, thumbnailPath: getThumbnailPath(photo.id) })
-          .where(eq(photos.id, photo.id))
-          .run();
-      });
-
-      const thumbPath = getThumbnailPath(photo.id);
-      setCacheHeaders(reply, thumbPath);
-      return reply.type('image/jpeg').send(fs.createReadStream(thumbPath));
-    } catch (err) {
-      request.log.error(err, 'Failed to generate thumbnail');
-      return reply.code(500).send({ error: 'Failed to generate thumbnail' });
-    }
-  });
-
-  // Serve preview
-  app.get<{ Params: { id: string } }>('/api/photos/:id/preview', async (request, reply) => {
-    const db = getDb();
-    const photo = db.select().from(photos).where(eq(photos.id, request.params.id)).get();
-    if (!photo) return reply.code(404).send({ error: 'Photo not found' });
-
-    const photosPath = getPhotosPath();
-    if (!photosPath) return reply.code(500).send({ error: 'Photos path not configured' });
-
-    // Check cache
-    if (hasCachedPreview(photo.id)) {
-      const prevPath = getPreviewPath(photo.id);
-      setCacheHeaders(reply, prevPath);
-      return reply.type('image/jpeg').send(fs.createReadStream(prevPath));
-    }
-
-    // Generate
-    try {
-      await withConcurrencyLimit(async () => {
-        const absolutePath = path.join(photosPath, photo.filePath);
-
-        if (photo.format === 'psd') {
-          await generatePreviewFromPsd(absolutePath, photo.id);
-        } else if (photo.format === 'raw') {
-          const isDng = photo.filename.toLowerCase().endsWith('.dng');
-          if (isDng) {
-            await generatePreview(absolutePath, photo.id);
-          } else {
-            const embedded = await extractEmbeddedPreview(absolutePath);
-            if (embedded) {
-              await generatePreviewFromBuffer(embedded, photo.id);
-            } else {
-              await generatePreview(absolutePath, photo.id);
-            }
-          }
-        } else {
-          await generatePreview(absolutePath, photo.id);
-        }
-
-        db.update(photos)
-          .set({ hasPreview: true, previewPath: getPreviewPath(photo.id) })
-          .where(eq(photos.id, photo.id))
-          .run();
-      });
-
-      const prevPath = getPreviewPath(photo.id);
-      setCacheHeaders(reply, prevPath);
-      return reply.type('image/jpeg').send(fs.createReadStream(prevPath));
-    } catch (err) {
-      request.log.error(err, 'Failed to generate preview');
-      return reply.code(500).send({ error: 'Failed to generate preview' });
-    }
-  });
+      }
+      const file = imagePath(kind, photo.id);
+      setCacheHeaders(reply, file);
+      return reply.type('image/jpeg').send(fs.createReadStream(file));
+    });
+  }
 
   // Download original
   app.get<{ Params: { id: string } }>('/api/photos/:id/original', async (request, reply) => {

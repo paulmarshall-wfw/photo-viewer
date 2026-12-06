@@ -2,14 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import type { FastifyInstance } from 'fastify';
-import { SESSION_COOKIE_NAME, SESSION_MAX_AGE_DAYS } from '@photo-viewer/shared';
+import type { CreateUserRequest, SetupRequest, UpdateUserRequest } from '@photo-viewer/shared';
 import { config } from '../config.js';
-import { createAdminUser, createInvite, regenerateInvite, revokeUser, getAllUsers } from '../auth/service.js';
-import { isSetupComplete, setConfig, getPhotosPath, setPhotosPath, clearLibraryDerivedState } from './service.js';
+import { createUser, getAllUsers, initializeAdmin, revokeUser, updateUser } from '../auth/service.js';
+import { accountRouteError, clearSessionCookie, requireSameOrigin, setSessionCookie } from '../auth/routes.js';
+import { isSetupComplete, clearLibraryDerivedState } from './service.js';
 import { getIndexProgress, isIndexing, runIndex, validateIndexTarget } from '../photos/indexer.js';
 import { snapshotAlbumMembershipByPath } from '../albums/membership-snapshot.js';
-
-const COOKIE_MAX_AGE = SESSION_MAX_AGE_DAYS * 24 * 60 * 60;
+import { libraryLocation, prepareRelocation, verifyRelocation } from './library-relocation.js';
 
 export async function adminRoutes(app: FastifyInstance) {
   // Setup status (public). Exposes setupLibraryPath when the server was
@@ -21,111 +21,65 @@ export async function adminRoutes(app: FastifyInstance) {
     };
   });
 
-  // Initial setup (public, one-time).
-  // photosPath is optional when SETUP_LIBRARY_PATH is set on the server.
-  app.post<{ Body: { photosPath?: string; displayName: string; email: string } }>('/api/setup', async (request, reply) => {
-    if (isSetupComplete()) {
-      return reply.code(400).send({ error: 'Setup already completed' });
+  app.post<{ Body: SetupRequest }>('/api/setup', { preHandler: requireSameOrigin, bodyLimit: 8192 }, async (request, reply) => {
+    if (isSetupComplete()) return reply.code(409).send({ error: 'Setup already completed.' });
+    const body = request.body;
+    const photosPath = body?.photosPath || config.setupLibraryPath;
+    if (!body || typeof photosPath !== 'string' || !fs.existsSync(photosPath) || !fs.statSync(photosPath).isDirectory()) {
+      return reply.code(400).send({ error: 'Choose an existing photo library folder.' });
     }
-
-    const { displayName, email } = request.body;
-    const photosPath = request.body.photosPath || config.setupLibraryPath || '';
-
-    if (!photosPath || !displayName || !email) {
-      return reply.code(400).send({ error: 'All fields are required' });
+    try {
+      const { user, sessionToken } = await initializeAdmin(body, photosPath, true);
+      if (sessionToken) setSessionCookie(reply, sessionToken);
+      return { user };
+    } catch (error) {
+      return accountRouteError(error, reply);
     }
-
-    // Validate photos path exists (inside the container if launcher-managed).
-    if (!fs.existsSync(photosPath)) {
-      return reply.code(400).send({ error: 'Photos path does not exist' });
-    }
-
-    // Create admin user
-    const { user, sessionToken } = createAdminUser(email, displayName);
-
-    // Store config
-    setPhotosPath(photosPath);
-    setConfig('setup_complete', 'true');
-
-    reply.setCookie(SESSION_COOKIE_NAME, sessionToken, {
-      path: '/',
-      httpOnly: true,
-      sameSite: 'strict',
-      maxAge: COOKIE_MAX_AGE,
-    });
-
-    return {
-      user: {
-        id: user.id,
-        email: user.email,
-        displayName: user.displayName,
-        role: user.role,
-        inviteAcceptedAt: user.inviteAcceptedAt,
-        revokedAt: user.revokedAt,
-        createdAt: user.createdAt,
-      },
-    };
   });
 
-  // Admin: list users
   app.get('/api/admin/users', async (request, reply) => {
-    if (request.user?.role !== 'admin') {
-      return reply.code(403).send({ error: 'Admin access required' });
-    }
+    if (request.user?.role !== 'admin') return reply.code(403).send({ error: 'Admin access required.' });
+    reply.header('Cache-Control', 'no-store');
     return { users: getAllUsers() };
   });
 
-  // Admin: invite user
-  app.post<{ Body: { email: string } }>('/api/admin/users/invite', async (request, reply) => {
-    if (request.user?.role !== 'admin') {
-      return reply.code(403).send({ error: 'Admin access required' });
+  app.post<{ Body: CreateUserRequest }>('/api/admin/users', { preHandler: requireSameOrigin, bodyLimit: 4096 }, async (request, reply) => {
+    if (request.user?.role !== 'admin' || !request.user.sessionToken) {
+      return reply.code(403).send({ error: 'Admin access required.' });
     }
-
-    const { email } = request.body;
-    if (!email) {
-      return reply.code(400).send({ error: 'Email is required' });
+    try {
+      if (!request.body) return reply.code(400).send({ error: 'Enter the account details.' });
+      const user = await createUser(request.body, request.user.sessionToken);
+      return reply.code(201).send({ user });
+    } catch (error) {
+      return accountRouteError(error, reply);
     }
-
-    const { token } = createInvite(email);
-    const baseUrl = `${request.protocol}://${request.hostname}`;
-    const inviteUrl = `${baseUrl}/invite/${token}`;
-
-    return { inviteUrl, token };
   });
 
-  // Admin: revoke user
-  app.delete<{ Params: { id: string } }>('/api/admin/users/:id', async (request, reply) => {
-    if (request.user?.role !== 'admin') {
-      return reply.code(403).send({ error: 'Admin access required' });
+  app.patch<{ Params: { id: string }; Body: UpdateUserRequest }>('/api/admin/users/:id', { preHandler: requireSameOrigin, bodyLimit: 4096 }, async (request, reply) => {
+    if (request.user?.role !== 'admin' || !request.user.sessionToken) {
+      return reply.code(403).send({ error: 'Admin access required.' });
     }
-
-    if (request.params.id === request.user.id) {
-      return reply.code(400).send({ error: 'Cannot revoke your own access' });
+    try {
+      const { user, credentialsChanged } = await updateUser(request.params.id, request.body ?? {}, request.user.sessionToken);
+      const signInRequired = user.id === request.user.id && credentialsChanged;
+      if (signInRequired) clearSessionCookie(reply);
+      return { user, signInRequired };
+    } catch (error) {
+      return accountRouteError(error, reply);
     }
-
-    const success = revokeUser(request.params.id);
-    if (!success) {
-      return reply.code(404).send({ error: 'User not found' });
-    }
-
-    return { success: true };
   });
 
-  // Admin: regenerate invite
-  app.post<{ Params: { id: string } }>('/api/admin/users/:id/reinvite', async (request, reply) => {
-    if (request.user?.role !== 'admin') {
-      return reply.code(403).send({ error: 'Admin access required' });
+  app.delete<{ Params: { id: string } }>('/api/admin/users/:id', { preHandler: requireSameOrigin }, async (request, reply) => {
+    if (request.user?.role !== 'admin' || !request.user.sessionToken) {
+      return reply.code(403).send({ error: 'Admin access required.' });
     }
-
-    const newToken = regenerateInvite(request.params.id);
-    if (!newToken) {
-      return reply.code(400).send({ error: 'User not found or already accepted invite' });
+    try {
+      revokeUser(request.params.id, request.user.sessionToken);
+      return { success: true };
+    } catch (error) {
+      return accountRouteError(error, reply);
     }
-
-    const baseUrl = `${request.protocol}://${request.hostname}`;
-    const inviteUrl = `${baseUrl}/invite/${newToken}`;
-
-    return { inviteUrl, token: newToken };
   });
 
   // Browse directories (available during setup or to admins)
@@ -208,35 +162,30 @@ export async function adminRoutes(app: FastifyInstance) {
     if (request.user?.role !== 'admin') {
       return reply.code(403).send({ error: 'Admin access required' });
     }
-    return { photosPath: getPhotosPath() };
+    return libraryLocation();
   });
 
-  // Admin: update storage path. Locked when SETUP_LIBRARY_PATH is set —
-  // the launcher controls the bind mount and the container can only see
-  // that one folder.
+  // Retain the old endpoint as a safe failure for older clients.
   app.put<{ Body: { photosPath: string } }>('/api/admin/config', async (request, reply) => {
     if (request.user?.role !== 'admin') {
       return reply.code(403).send({ error: 'Admin access required' });
     }
 
-    if (config.setupLibraryPath) {
-      return reply.code(409).send({
-        error: 'Storage location is managed by the launcher and cannot be changed in-app.',
-      });
-    }
-
-    const { photosPath } = request.body;
-    if (!photosPath) {
-      return reply.code(400).send({ error: 'Photos path is required' });
-    }
-
-    if (!fs.existsSync(photosPath)) {
-      return reply.code(400).send({ error: 'Photos path does not exist' });
-    }
-
-    setPhotosPath(photosPath);
-    return { success: true, photosPath };
+    return reply.code(409).send({ error: 'Use Photo Library in Settings to prepare, verify and confirm a safe relocation.' });
   });
+
+  for (const operation of ['prepare', 'verify', 'complete', 'cancel'] as const) {
+    app.post<{ Body: { photosPath?: string } }>(`/api/admin/library/${operation}`, async (request, reply) => {
+      if (request.user?.role !== 'admin') return reply.code(403).send({ error: 'Admin access required' });
+      if (isIndexing()) return reply.code(409).send({ error: 'Wait for indexing to finish before relocating the library.' });
+      try {
+        if (operation === 'prepare') return await prepareRelocation();
+        return await verifyRelocation(request.body?.photosPath || '', operation === 'complete', operation === 'cancel');
+      } catch (error) {
+        return reply.code(409).send({ error: error instanceof Error ? error.message : 'Library relocation could not be completed.' });
+      }
+    });
+  }
 
   // Admin: clear indexed library state without touching original photo files.
   app.post('/api/admin/index/clear', async (request, reply) => {

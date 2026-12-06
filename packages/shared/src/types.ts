@@ -3,9 +3,12 @@ export interface User {
   email: string;
   displayName: string | null;
   role: 'admin' | 'user';
-  inviteAcceptedAt: string | null;
   revokedAt: string | null;
   createdAt: string;
+}
+
+export interface ManagedUser extends User {
+  hasPassword: boolean;
 }
 
 export interface Folder {

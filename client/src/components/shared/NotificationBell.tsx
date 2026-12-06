@@ -78,11 +78,10 @@ export function NotificationBell({ onNavigateToPhoto }: NotificationBellProps = 
       </button>
 
       {open && (
-        <div style={{
+        <div className="notification-bell-panel" style={{
           position: 'absolute',
           top: 'calc(100% + 6px)',
           right: 0,
-          width: 340,
           maxHeight: 480,
           background: 'var(--bg-elevated)',
           borderRadius: 'var(--radius-lg)',

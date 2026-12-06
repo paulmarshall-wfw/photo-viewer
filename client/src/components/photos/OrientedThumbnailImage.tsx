@@ -64,7 +64,10 @@ export function OrientedThumbnailImage({
     };
   }, [containerSize.height, containerSize.width, fit, naturalSize.height, naturalSize.width, rotatedQuarterTurn]);
 
-  const params = version ? `?v=${encodeURIComponent(version)}` : '';
+  // A newly published thumbnail changes the URL so a broken image retries in place.
+  const params = new URLSearchParams();
+  if (version) params.set('v', version);
+  if (photo.hasThumbnail) params.set('cached', '1');
 
   return (
     <div
@@ -78,7 +81,7 @@ export function OrientedThumbnailImage({
       }}
     >
       <img
-        src={`/api/photos/${photo.id}/thumbnail${params}`}
+        src={`/api/photos/${photo.id}/thumbnail?${params}`}
         alt={alt ?? photo.title ?? photo.filename}
         loading={loading}
         style={{

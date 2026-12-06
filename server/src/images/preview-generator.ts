@@ -20,6 +20,9 @@ const execFileAsync = promisify(execFile);
  * Bayer data that sharp can't convert to sRGB).
  */
 async function findBestSource(sourcePath: string): Promise<{ page?: number; subifd?: number }> {
+  // JPEG and PNG have no TIFF pages or SubIFDs to probe.
+  if (/\.(jpe?g|png)$/i.test(sourcePath)) return {};
+
   try {
     const defaultMeta = await sharp(sourcePath, { failOn: 'none' }).metadata();
     let bestPixels = (defaultMeta.width || 0) * (defaultMeta.height || 0);
@@ -222,11 +225,13 @@ async function convertPsdToBuffer(sourcePath: string, maxDimension: number): Pro
   {
     const magickOut = path.join(os.tmpdir(), `pv_magick_${Date.now()}_${Math.random().toString(36).slice(2)}.jpg`);
     try {
-      await execFileAsync('magick', [
-        `psd:${sourcePath}[0]`,
-        '-resize', `${maxDimension}x${maxDimension}>`,
-        magickOut,
-      ]);
+      const args = [`psd:${sourcePath}[0]`, '-resize', `${maxDimension}x${maxDimension}>`, magickOut];
+      try {
+        await execFileAsync('magick', args);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        await execFileAsync('convert', args);
+      }
       if (fs.existsSync(magickOut)) {
         const buffer = fs.readFileSync(magickOut);
         if (buffer.length > 1000 && await isImageContentValid(buffer)) {

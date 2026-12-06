@@ -17,6 +17,7 @@ Before adding or changing local ports, check and update
 python3 "/Users/paulmarshall/Software Development/All Standards/scripts/check-local-port-registry.py"
 ```
 
+
 ## Runtime Notes
 
 - Photo Viewer AppLauncher package uses `photo-viewer` version `1.0.4` as a `containerApp`.

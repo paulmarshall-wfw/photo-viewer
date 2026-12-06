@@ -57,7 +57,7 @@ export async function metadataRoutes(app: FastifyInstance) {
     const { title } = request.body;
     const userName = request.user?.displayName || 'Unknown';
 
-    writeXmpField(absolutePath, 'title', title, userName);
+    writeXmpField(absolutePath, 'title', title, userName, photo.id);
     updateFtsField(photo.id, 'title', title);
     db.update(photos).set({ title }).where(eq(photos.id, photo.id)).run();
     logActivity(request.user!.id, photo.id, 'set_title', JSON.stringify({ title }));
@@ -79,7 +79,7 @@ export async function metadataRoutes(app: FastifyInstance) {
     const { caption } = request.body;
     const userName = request.user?.displayName || 'Unknown';
 
-    writeXmpField(absolutePath, 'caption', caption, userName);
+    writeXmpField(absolutePath, 'caption', caption, userName, photo.id);
     updateFtsField(photo.id, 'caption', caption);
     db.update(photos).set({ caption }).where(eq(photos.id, photo.id)).run();
     logActivity(request.user!.id, photo.id, 'set_caption', JSON.stringify({ caption }));
@@ -101,7 +101,7 @@ export async function metadataRoutes(app: FastifyInstance) {
     const { dateTaken } = request.body;
     const userName = request.user?.displayName || 'Unknown';
 
-    writeXmpField(absolutePath, 'dateTaken', dateTaken, userName);
+    writeXmpField(absolutePath, 'dateTaken', dateTaken, userName, photo.id);
     db.update(photos).set({ dateTaken }).where(eq(photos.id, photo.id)).run();
     logActivity(request.user!.id, photo.id, 'set_date', JSON.stringify({ dateTaken }));
 
@@ -117,7 +117,7 @@ export async function metadataRoutes(app: FastifyInstance) {
     const absolutePath = getAbsolutePhotoPath(photo.filePath);
     if (!absolutePath) return reply.code(500).send({ error: 'Photos path not configured' });
 
-    return { entries: readStory(absolutePath) };
+    return { entries: readStory(absolutePath, photo.id) };
   });
 
   // Add story entry
@@ -132,13 +132,13 @@ export async function metadataRoutes(app: FastifyInstance) {
     const { content } = request.body;
     const userName = request.user?.displayName || 'Unknown';
 
-    appendStory(absolutePath, photo.filename, userName, content);
+    appendStory(absolutePath, photo.filename, userName, content, photo.id);
     db.update(photos).set({ hasStory: true }).where(eq(photos.id, photo.id)).run();
     logActivity(request.user!.id, photo.id, 'add_story');
     ensureFollowing(request.user!.id, photo.id);
     createNotifications(photo.id, request.user!.id, 'add_story');
 
-    return { success: true, entries: readStory(absolutePath) };
+    return { success: true, entries: readStory(absolutePath, photo.id) };
   });
 
   // Edit story entry
@@ -151,7 +151,7 @@ export async function metadataRoutes(app: FastifyInstance) {
     if (!absolutePath) return reply.code(500).send({ error: 'Photos path not configured' });
 
     const entryIndex = parseInt(request.params.index, 10);
-    const entries = readStory(absolutePath);
+    const entries = readStory(absolutePath, photo.id);
     const entry = entries[entryIndex];
 
     // Only allow editing own entries unless admin
@@ -159,13 +159,13 @@ export async function metadataRoutes(app: FastifyInstance) {
       return reply.code(403).send({ error: 'Can only edit your own story entries' });
     }
 
-    const success = editStory(absolutePath, entryIndex, request.body.content);
+    const success = editStory(absolutePath, entryIndex, request.body.content, photo.id);
     if (!success) return reply.code(404).send({ error: 'Story entry not found' });
 
     logActivity(request.user!.id, photo.id, 'edit_story');
     ensureFollowing(request.user!.id, photo.id);
     createNotifications(photo.id, request.user!.id, 'edit_story');
-    return { success: true, entries: readStory(absolutePath) };
+    return { success: true, entries: readStory(absolutePath, photo.id) };
   });
 
   // Delete story entry
@@ -178,17 +178,17 @@ export async function metadataRoutes(app: FastifyInstance) {
     if (!absolutePath) return reply.code(500).send({ error: 'Photos path not configured' });
 
     const entryIndex = parseInt(request.params.index, 10);
-    const entries = readStory(absolutePath);
+    const entries = readStory(absolutePath, photo.id);
     const entry = entries[entryIndex];
 
     if (entry && entry.author !== request.user?.displayName && request.user?.role !== 'admin') {
       return reply.code(403).send({ error: 'Can only delete your own story entries' });
     }
 
-    const success = deleteStory(absolutePath, entryIndex);
+    const success = deleteStory(absolutePath, entryIndex, photo.id);
     if (!success) return reply.code(404).send({ error: 'Story entry not found' });
 
-    const remaining = readStory(absolutePath);
+    const remaining = readStory(absolutePath, photo.id);
     db.update(photos).set({ hasStory: remaining.length > 0 }).where(eq(photos.id, photo.id)).run();
     logActivity(request.user!.id, photo.id, 'delete_story');
 
@@ -204,7 +204,7 @@ export async function metadataRoutes(app: FastifyInstance) {
     const absolutePath = getAbsolutePhotoPath(photo.filePath);
     if (!absolutePath) return reply.code(500).send({ error: 'Photos path not configured' });
 
-    const xmp = readXmp(absolutePath);
+    const xmp = readXmp(absolutePath, photo.id);
     return { metadata: xmp };
   });
 
